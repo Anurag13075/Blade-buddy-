@@ -1,0 +1,1044 @@
+import {
+  BLADE_WEAPONS,
+  CHARACTERS,
+  DAILY_REWARD_DAYS,
+  FORGE_UPGRADES,
+  getForgeCost,
+  PerkDef,
+  QualityTier,
+  SIDEKICKS,
+  SIM_CONFIG,
+  ZONES,
+  ZoneId,
+} from '../config/gameConfig';
+import { HudSnapshot } from '../scenes/BladeBuddyGame';
+import { audioSystem } from '../systems/audio';
+import { inputManager } from '../systems/input';
+import { qualityScaler } from '../systems/quality';
+import { saveSystem } from '../systems/save';
+import { ICONS } from './icons';
+
+export interface HudActions {
+  onPauseToggle: () => void;
+  onRestart: () => void;
+  onMuteToggle: () => void;
+  onPickPerk: (index: number) => void;
+  onRerollPerk: () => void;
+  onDashClick: () => void;
+  onSuperClick: () => void;
+  onAppearanceChanged: () => void;
+  onZoneSwitch: (zoneId: ZoneId) => void;
+}
+
+type ActiveModal = 'none' | 'wardrobe' | 'forge' | 'daily' | 'perks' | 'zones' | 'settings';
+
+export class HudOverlay {
+  private root: HTMLElement;
+  private actions: HudActions;
+
+  private worldOverlayEl!: HTMLDivElement;
+  private dmgEls: HTMLDivElement[] = [];
+  private hpBarEls: HTMLDivElement[] = [];
+  private hpFillEls: HTMLDivElement[] = [];
+
+  private overlayEl!: HTMLDivElement;
+  private modalEl!: HTMLDivElement;
+
+  private coinsNumEl!: HTMLSpanElement;
+  private gemsNumEl!: HTMLSpanElement;
+  private lvLabelEl!: HTMLSpanElement;
+  private xpFillEl!: HTMLDivElement;
+  private xpNumEl!: HTMLSpanElement;
+  private objTextEl!: HTMLSpanElement;
+  private dailyDotEl!: HTMLSpanElement;
+
+  private bossWrapEl!: HTMLDivElement;
+  private bossNameEl!: HTMLSpanElement;
+  private bossFillEl!: HTMLDivElement;
+  private bossNumEl!: HTMLSpanElement;
+
+  private zoneLabelEl!: HTMLSpanElement;
+  private goalTextEl!: HTMLSpanElement;
+  private hpFillEl!: HTMLDivElement;
+  private hpNumEl!: HTMLSpanElement;
+
+  private superBtnEl!: HTMLButtonElement;
+  private superSweepEl!: HTMLDivElement;
+  private superTimerEl!: HTMLSpanElement;
+  private dashBtnEl!: HTMLButtonElement;
+  private dashSweepEl!: HTMLDivElement;
+  private dashTimerEl!: HTMLSpanElement;
+
+  private activeModal: ActiveModal = 'none';
+  private wardrobeTab: 'characters' | 'sidekicks' = 'characters';
+  private forgeTab: 'weapons' | 'upgrades' = 'weapons';
+  private rewardsTab: 'zones' | 'leaderboard' = 'zones';
+  private lastSnap: HudSnapshot | null = null;
+  private lastRunState = '';
+
+  constructor(container: HTMLElement, actions: HudActions) {
+    this.root = container;
+    this.actions = actions;
+    this.buildDom();
+  }
+
+  private buildDom(): void {
+    this.worldOverlayEl = document.createElement('div');
+    this.worldOverlayEl.className = 'bb-world-overlay';
+
+    for (let i = 0; i < SIM_CONFIG.maxEnemies; i++) {
+      const bar = document.createElement('div');
+      bar.className = 'bb-enemy-hp bb-hidden';
+      const fill = document.createElement('div');
+      fill.className = 'bb-enemy-hp-fill';
+      bar.appendChild(fill);
+      this.worldOverlayEl.appendChild(bar);
+      this.hpBarEls.push(bar);
+      this.hpFillEls.push(fill);
+    }
+
+    for (let i = 0; i < SIM_CONFIG.maxDamageNumbers; i++) {
+      const el = document.createElement('div');
+      el.className = 'bb-dmg-pop bb-hidden';
+      this.worldOverlayEl.appendChild(el);
+      this.dmgEls.push(el);
+    }
+
+    this.overlayEl = document.createElement('div');
+    this.overlayEl.className = 'bb-overlay';
+
+    this.overlayEl.innerHTML = `
+      <!-- Top-Left: Coins, Gems, Level XP, Defeat Objective -->
+      <div class="bb-top-left bb-interactive">
+        <div class="bb-currency-row">
+          <div class="bb-pill bb-currency-pill">
+            ${ICONS.coin}
+            <span class="bb-big-num" data-el="coins-num">0</span>
+            <button type="button" class="bb-plus-btn" data-open="forge" title="Open Forge">+</button>
+          </div>
+          <div class="bb-pill bb-currency-pill">
+            ${ICONS.gem}
+            <span class="bb-big-num" data-el="gems-num">0</span>
+            <button type="button" class="bb-plus-btn" data-open="wardrobe" title="Open Wardrobe">+</button>
+          </div>
+        </div>
+
+        <div class="bb-pill bb-lv-pill">
+          <span class="bb-title-font" style="font-size:15px;" data-el="lv-label">Lv. 1</span>
+          <div class="bb-bar-row">
+            <div class="bb-bar-track"><div class="bb-bar-fill bb-fill-gold" data-el="xp-fill" style="width:0%"></div></div>
+            <span class="bb-bar-num" data-el="xp-num">0 / 50</span>
+          </div>
+        </div>
+
+        <button type="button" class="bb-pill bb-obj-pill" data-open="zones" style="color:#fff;">
+          <span class="bb-obj-badge">!</span>
+          <span style="font-size:14px;" data-el="obj-text">Defeat 10 Slimes (0/10)</span>
+        </button>
+      </div>
+
+      <!-- Top-Center: REWARDS / DAILY & Boss HP -->
+      <div class="bb-top-center bb-interactive">
+        <div class="bb-pill bb-top-nav-pill">
+          <button type="button" class="bb-nav-btn" data-open="zones">
+            ${ICONS.gift}
+            <span>REWARDS</span>
+          </button>
+          <div class="bb-nav-divider"></div>
+          <button type="button" class="bb-nav-btn" data-open="daily">
+            ${ICONS.calendar}
+            <span>DAILY</span>
+            <span class="bb-notif-dot bb-hidden" data-el="daily-dot"></span>
+          </button>
+        </div>
+
+        <div class="bb-pill bb-boss-pill bb-hidden" data-el="boss-wrap">
+          <div class="bb-bar-row">
+            <span class="bb-title-font" style="color:#FFD23F;" data-el="boss-name">STONE CITADEL GOLEM</span>
+            <div class="bb-bar-track"><div class="bb-bar-fill bb-fill-red" data-el="boss-fill"></div></div>
+            <span class="bb-bar-num" data-el="boss-num">950</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Top-Right: Zone Pill, Settings Cog, Reach Castle Goal -->
+      <div class="bb-top-right bb-interactive">
+        <div class="bb-top-right-row">
+          <button type="button" class="bb-pill bb-zone-btn" data-open="zones">
+            ${ICONS.pin}
+            <span data-el="zone-label">World 1-1</span>
+          </button>
+          <button type="button" class="bb-sq-btn" data-open="settings" title="Settings">${ICONS.cog}</button>
+        </div>
+        <div class="bb-pill bb-castle-goal">
+          ${ICONS.star}
+          <span data-el="goal-text">Reach the castle!</span>
+        </div>
+      </div>
+
+      <!-- Right Column: Perks [P], Wardrobe [B], Forge [F] -->
+      <div class="bb-right-dock bb-interactive">
+        <button type="button" class="bb-dock-btn" data-open="perks">
+          <span class="bb-key-badge">P</span>
+          ${ICONS.hat}
+          <span>Perks</span>
+        </button>
+        <button type="button" class="bb-dock-btn" data-open="wardrobe">
+          <span class="bb-key-badge">B</span>
+          ${ICONS.shirt}
+          <span>Wardrobe</span>
+        </button>
+        <button type="button" class="bb-dock-btn" data-open="forge">
+          <span class="bb-key-badge">F</span>
+          ${ICONS.anvil}
+          <span>Forge</span>
+        </button>
+      </div>
+
+      <!-- Bottom-Left: Sidekick Badge + Chunky HP Pill -->
+      <div class="bb-bottom-left bb-interactive">
+        <button type="button" class="bb-pill bb-pet-badge" data-open="wardrobe" title="Sidekick & Hero">
+          ${ICONS.pet}
+        </button>
+        <div class="bb-pill bb-hp-pill">
+          ${ICONS.heart}
+          <div class="bb-bar-track"><div class="bb-bar-fill bb-fill-pink" data-el="hp-fill" style="width:100%"></div></div>
+          <span class="bb-bar-num" data-el="hp-num">110 / 110</span>
+        </div>
+      </div>
+
+      <!-- Bottom-Center: Controls Hint Pill -->
+      <div style="grid-column:2;grid-row:3;justify-self:center;align-self:end;pointer-events:none;">
+        <div class="bb-pill" data-el="hint-pill" style="padding:6px 14px;font-size:14px;color:#FFD23F;">
+          WASD / Arrows or Hold Click to Move • SPACE Dash • E Super
+        </div>
+      </div>
+
+      <!-- Bottom-Right: Super [E] & Dash [SPACE] Circular Abilities -->
+      <div class="bb-bottom-right bb-interactive">
+        <button type="button" class="bb-ability-circle super ready" data-el="super-btn" title="Super Throw (E)">
+          <div class="bb-cd-sweep" data-el="super-sweep"></div>
+          <div class="bb-ability-icon">${ICONS.shuriken}</div>
+          <span class="bb-ability-timer" data-el="super-timer">E</span>
+        </button>
+        <button type="button" class="bb-ability-circle ready" data-el="dash-btn" title="Dash (Space)">
+          <div class="bb-cd-sweep" data-el="dash-sweep"></div>
+          <div class="bb-ability-icon">${ICONS.dash}</div>
+          <span class="bb-ability-timer" data-el="dash-timer">SPACE</span>
+        </button>
+      </div>
+    `;
+
+    this.modalEl = document.createElement('div');
+    this.modalEl.className = 'bb-modal-backdrop bb-hidden';
+
+    this.root.appendChild(this.worldOverlayEl);
+    this.root.appendChild(this.overlayEl);
+    this.root.appendChild(this.modalEl);
+
+    if (inputManager.isMobileLayout()) {
+      this.buildMobileJoystick();
+    }
+
+    const q = <T extends HTMLElement>(s: string): T =>
+      this.overlayEl.querySelector(`[data-el="${s}"]`) as T;
+
+    this.coinsNumEl = q('coins-num');
+    this.gemsNumEl = q('gems-num');
+    this.lvLabelEl = q('lv-label');
+    this.xpFillEl = q('xp-fill');
+    this.xpNumEl = q('xp-num');
+    this.objTextEl = q('obj-text');
+    this.dailyDotEl = q('daily-dot');
+    this.bossWrapEl = q('boss-wrap');
+    this.bossNameEl = q('boss-name');
+    this.bossFillEl = q('boss-fill');
+    this.bossNumEl = q('boss-num');
+    this.zoneLabelEl = q('zone-label');
+    this.goalTextEl = q('goal-text');
+    this.hpFillEl = q('hp-fill');
+    this.hpNumEl = q('hp-num');
+
+    this.superBtnEl = q('super-btn');
+    this.superSweepEl = q('super-sweep');
+    this.superTimerEl = q('super-timer');
+    this.dashBtnEl = q('dash-btn');
+    this.dashSweepEl = q('dash-sweep');
+    this.dashTimerEl = q('dash-timer');
+
+    const hintPill = q<HTMLDivElement>('hint-pill');
+    window.setTimeout(() => hintPill.classList.add('bb-hidden'), 9000);
+
+    this.overlayEl.querySelectorAll<HTMLElement>('[data-open]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        audioSystem.unlock();
+        audioSystem.playUiClick();
+        const target = btn.dataset.open as ActiveModal;
+        this.openModal(target);
+      });
+    });
+
+    this.superBtnEl.addEventListener('click', () => {
+      audioSystem.unlock();
+      this.actions.onSuperClick();
+    });
+
+    this.dashBtnEl.addEventListener('click', () => {
+      audioSystem.unlock();
+      this.actions.onDashClick();
+    });
+  }
+
+  public openModal(modal: ActiveModal): void {
+    if (this.lastSnap?.state === 'levelup') return;
+    this.activeModal = modal;
+    if (modal !== 'none' && this.lastSnap?.state === 'playing') {
+      this.actions.onPauseToggle();
+    }
+    this.renderModal();
+  }
+
+  public closeModal(): void {
+    this.activeModal = 'none';
+    if (this.lastSnap?.state === 'paused') {
+      this.actions.onPauseToggle();
+    } else {
+      this.renderModal();
+    }
+  }
+
+  private buildMobileJoystick(): void {
+    const base = document.createElement('div');
+    base.className = 'bb-joystick';
+    const knob = document.createElement('div');
+    knob.className = 'bb-joystick-knob';
+    base.appendChild(knob);
+    this.root.appendChild(base);
+
+    let activeId: number | null = null;
+    const maxR = 36;
+    const updateStick = (cx: number, cy: number) => {
+      const rect = base.getBoundingClientRect();
+      const bx = rect.left + rect.width * 0.5;
+      const by = rect.top + rect.height * 0.5;
+      let dx = cx - bx;
+      let dy = cy - by;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
+      }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      inputManager.setJoystick(dx / maxR, dy / maxR);
+    };
+
+    base.addEventListener('pointerdown', (e) => {
+      audioSystem.unlock();
+      activeId = e.pointerId;
+      base.setPointerCapture(e.pointerId);
+      updateStick(e.clientX, e.clientY);
+    });
+    base.addEventListener('pointermove', (e) => {
+      if (activeId === e.pointerId) updateStick(e.clientX, e.clientY);
+    });
+    const reset = (e: PointerEvent) => {
+      if (activeId !== e.pointerId) return;
+      activeId = null;
+      knob.style.transform = 'translate(0px, 0px)';
+      inputManager.setJoystick(0, 0);
+    };
+    base.addEventListener('pointerup', reset);
+    base.addEventListener('pointercancel', reset);
+  }
+
+  public update(snap: HudSnapshot): void {
+    this.lastSnap = snap;
+
+    this.coinsNumEl.textContent = snap.coins.toLocaleString();
+    this.gemsNumEl.textContent = snap.gems.toLocaleString();
+    this.lvLabelEl.textContent = `Lv. ${snap.level}`;
+    const xpPct = Math.min(100, (snap.xp / Math.max(1, snap.xpToNext)) * 100);
+    this.xpFillEl.style.width = `${xpPct.toFixed(1)}%`;
+    this.xpNumEl.textContent = `${Math.floor(snap.xp)} / ${snap.xpToNext}`;
+
+    this.objTextEl.textContent = snap.bossActive
+      ? `Defeat ${snap.bossName}!`
+      : `Wave ${snap.waveNumber}/${snap.wavesTotal} • ${snap.waveKills}/${snap.waveGoal}`;
+
+    this.dailyDotEl.classList.toggle('bb-hidden', !saveSystem.canClaimDaily());
+    this.zoneLabelEl.textContent = `${snap.zone.worldCode}`;
+    this.goalTextEl.textContent = snap.bossActive ? 'Boss Battle!' : 'Reach the castle!';
+
+    if (snap.bossActive) {
+      this.bossWrapEl.classList.remove('bb-hidden');
+      this.bossNameEl.textContent = snap.bossName.toUpperCase();
+      this.bossFillEl.style.width = `${((snap.bossHp / Math.max(1, snap.bossMaxHp)) * 100).toFixed(1)}%`;
+      this.bossNumEl.textContent = `${snap.bossHp}`;
+    } else {
+      this.bossWrapEl.classList.add('bb-hidden');
+    }
+
+    const hpPct = Math.max(0, Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100));
+    this.hpFillEl.style.width = `${hpPct.toFixed(1)}%`;
+    this.hpNumEl.textContent = `${snap.hp} / ${snap.maxHp}`;
+
+    // Super & Dash circular cooldown sweeps
+    this.updateAbilityCircle(
+      this.superBtnEl,
+      this.superSweepEl,
+      this.superTimerEl,
+      snap.superCdRemaining,
+      snap.superCdMax,
+      'E'
+    );
+    this.updateAbilityCircle(
+      this.dashBtnEl,
+      this.dashSweepEl,
+      this.dashTimerEl,
+      snap.dashCdRemaining,
+      snap.dashCdMax,
+      'SPACE'
+    );
+
+    // Project floating enemy HP bars & damage numbers
+    for (let i = 0; i < snap.enemyHpBars.length; i++) {
+      const v = snap.enemyHpBars[i]!;
+      const el = this.hpBarEls[i]!;
+      if (!v.active) {
+        if (!el.classList.contains('bb-hidden')) el.classList.add('bb-hidden');
+        continue;
+      }
+      el.classList.remove('bb-hidden');
+      el.classList.toggle('boss', v.isBoss);
+      el.style.transform = `translate3d(${v.screenX.toFixed(1)}px, ${v.screenY.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      this.hpFillEls[i]!.style.width = `${(v.pct * 100).toFixed(1)}%`;
+    }
+
+    for (let i = 0; i < snap.damageNumbers.length; i++) {
+      const v = snap.damageNumbers[i]!;
+      const el = this.dmgEls[i]!;
+      if (!v.active) {
+        if (!el.classList.contains('bb-hidden')) el.classList.add('bb-hidden');
+        continue;
+      }
+      el.classList.remove('bb-hidden');
+      el.classList.toggle('crit', v.isCrit);
+      el.textContent = v.text;
+      el.style.opacity = `${v.alpha.toFixed(2)}`;
+      el.style.transform = `translate3d(${v.screenX.toFixed(1)}px, ${v.screenY.toFixed(1)}px, 0) translate(-50%, -50%) scale(${v.scale.toFixed(2)})`;
+    }
+
+    if (snap.state !== this.lastRunState) {
+      this.lastRunState = snap.state;
+      if (snap.state === 'playing') {
+        this.activeModal = 'none';
+      } else if (snap.state === 'paused' && this.activeModal === 'none') {
+        this.activeModal = 'settings';
+      }
+      this.renderModal();
+    }
+  }
+
+  private updateAbilityCircle(
+    btn: HTMLButtonElement,
+    sweep: HTMLDivElement,
+    label: HTMLSpanElement,
+    rem: number,
+    max: number,
+    hotkey: string
+  ): void {
+    if (rem <= 0.05) {
+      btn.classList.add('ready');
+      sweep.style.background = 'none';
+      label.textContent = hotkey;
+    } else {
+      btn.classList.remove('ready');
+      const deg = Math.round((rem / Math.max(0.1, max)) * 360);
+      sweep.style.background = `conic-gradient(rgba(11, 15, 38, 0.78) ${deg}deg, transparent ${deg}deg)`;
+      label.textContent = `${rem.toFixed(1)}s`;
+    }
+  }
+
+  public refreshMuteIcon(): void {
+    if (this.activeModal === 'settings') this.renderModal();
+  }
+
+  private getPerkIcon(icon: PerkDef['icon']): string {
+    switch (icon) {
+      case 'boot': return ICONS.boot;
+      case 'crown': return ICONS.crown;
+      case 'flame': return ICONS.flame;
+      case 'frost': return ICONS.frost;
+      case 'magnet': return ICONS.magnet;
+      case 'heart': return ICONS.heart;
+      case 'bolt': return ICONS.bolt;
+      case 'shield': return ICONS.shield;
+      default: return ICONS.shuriken;
+    }
+  }
+
+  private renderModal(): void {
+    const snap = this.lastSnap;
+    if (!snap) return;
+
+    if (snap.state === 'levelup') {
+      this.renderLevelUpModal(snap);
+      return;
+    }
+    if (snap.state === 'victory' || snap.state === 'gameover') {
+      this.renderRunEndModal(snap);
+      return;
+    }
+
+    if (this.activeModal === 'none') {
+      this.modalEl.classList.add('bb-hidden');
+      this.modalEl.innerHTML = '';
+      return;
+    }
+
+    this.modalEl.classList.remove('bb-hidden');
+
+    if (this.activeModal === 'wardrobe') this.renderWardrobeModal();
+    else if (this.activeModal === 'forge') this.renderForgeModal();
+    else if (this.activeModal === 'daily') this.renderDailyModal();
+    else if (this.activeModal === 'perks') this.renderPerksModal(snap);
+    else if (this.activeModal === 'zones') this.renderZonesModal(snap);
+    else this.renderSettingsModal(snap);
+  }
+
+  private renderLevelUpModal(snap: HudSnapshot): void {
+    this.modalEl.classList.remove('bb-hidden');
+    const rarityColors: Record<string, string> = {
+      common: '#FFFFFF',
+      rare: '#2E9BFF',
+      epic: '#8B5CF6',
+      legendary: '#FFD23F',
+    };
+
+    const cards = snap.perkChoices
+      .map((p, i) => {
+        const col = rarityColors[p.rarity] ?? '#FFFFFF';
+        return `
+          <button type="button" class="bb-perk-card ${p.rarity}" data-pick="${i}">
+            <div style="width:62px;height:62px;border-radius:14px;background:#141B3A;border:3px solid #0B0F26;display:grid;place-items:center;">
+              ${this.getPerkIcon(p.icon)}
+            </div>
+            <div class="bb-title-font" style="font-size:20px;">${p.name}</div>
+            <div style="font-size:14px;color:#CBD5F5;">${p.description}</div>
+            <span class="bb-rarity-tag" style="background:${col};">${p.rarity.toUpperCase()}</span>
+            <span class="bb-title-font" style="padding:4px 12px;border-radius:10px;background:#141B3A;border:2px solid #0B0F26;">${i + 1}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    this.modalEl.innerHTML = `
+      <div class="bb-modal">
+        <div class="bb-modal-header" style="justify-content:center;">
+          <div style="text-align:center;">
+            <div class="bb-title-font" style="font-size:36px;color:#FFD23F;text-shadow:0 4px 0 #0B0F26;">LEVEL UP!</div>
+            <div style="font-size:16px;color:#CBD5F5;">Pick a perk (press 1, 2, 3 or click)</div>
+          </div>
+        </div>
+        <div class="bb-perk-grid">${cards}</div>
+        <div class="bb-btn-row">
+          <button type="button" class="bb-btn" data-act="reroll" ${snap.rerollsLeft <= 0 ? 'disabled' : ''}>
+            Reroll [R] (${snap.rerollsLeft})
+          </button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => this.actions.onPickPerk(Number(btn.dataset.pick)));
+    });
+    this.modalEl.querySelector('[data-act="reroll"]')?.addEventListener('click', () => {
+      this.actions.onRerollPerk();
+    });
+  }
+
+  private renderWardrobeModal(): void {
+    const save = saveSystem.get();
+
+    const charGrid = CHARACTERS.map((c) => {
+      const unlocked = save.unlockedCharacters.includes(c.id);
+      const equipped = save.selectedCharacter === c.id;
+      const canBuy = !unlocked && save.coins >= c.costCoins && save.gems >= c.costGems;
+      const costText =
+        c.costGems > 0 ? `${c.costGems} Gems` : `${c.costCoins} Coins`;
+      const hex = '#' + c.shirtColor.toString(16).padStart(6, '0');
+      const capeHex = '#' + c.capeColor.toString(16).padStart(6, '0');
+
+      return `
+        <div class="bb-item-card ${equipped ? 'equipped' : ''}">
+          <div class="bb-char-avatar" style="background:${hex};border-bottom:6px solid ${capeHex};">
+            ${c.name}
+          </div>
+          <div style="font-size:14px;color:#CBD5F5;">${c.perkLabel}</div>
+          <button type="button" class="bb-btn ${equipped ? 'bb-btn-green' : canBuy ? 'bb-btn-orange' : ''}"
+            data-char="${c.id}" ${!unlocked && !canBuy ? 'disabled' : ''}>
+            ${equipped ? 'Equipped' : unlocked ? 'Equip' : costText}
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    const skGrid = SIDEKICKS.map((s) => {
+      const unlocked = save.unlockedSidekicks.includes(s.id);
+      const equipped = save.selectedSidekick === s.id;
+      const canBuy = !unlocked && save.coins >= s.costCoins;
+      return `
+        <div class="bb-item-card ${equipped ? 'equipped' : ''}">
+          <div class="bb-char-avatar" style="background:${s.cssColor};color:#0B0F26;">${s.name}</div>
+          <div style="font-size:14px;color:#CBD5F5;">${s.perkText}</div>
+          <button type="button" class="bb-btn ${equipped ? 'bb-btn-green' : canBuy ? 'bb-btn-orange' : ''}"
+            data-sk="${s.id}" ${!unlocked && !canBuy ? 'disabled' : ''}>
+            ${equipped ? 'Equipped' : unlocked ? 'Equip' : `${s.costCoins} Coins`}
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    this.modalEl.innerHTML = `
+      <div class="bb-modal">
+        <div class="bb-modal-header">
+          <div class="bb-modal-title">${ICONS.shirt} WARDROBE</div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span class="bb-pill bb-currency-pill">${ICONS.coin} ${save.coins}</span>
+            <span class="bb-pill bb-currency-pill">${ICONS.gem} ${save.gems}</span>
+            <button type="button" class="bb-close-btn" data-close="1">X</button>
+          </div>
+        </div>
+        <div class="bb-tabs">
+          <button type="button" class="bb-tab ${this.wardrobeTab === 'characters' ? 'active' : ''}" data-wtab="characters">HEROES (6)</button>
+          <button type="button" class="bb-tab ${this.wardrobeTab === 'sidekicks' ? 'active' : ''}" data-wtab="sidekicks">SIDEKICKS (4)</button>
+        </div>
+        <div class="bb-grid-cards">${this.wardrobeTab === 'characters' ? charGrid : skGrid}</div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-close]')?.addEventListener('click', () => this.closeModal());
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-wtab]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.wardrobeTab = b.dataset.wtab as 'characters' | 'sidekicks';
+        this.renderWardrobeModal();
+      });
+    });
+
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-char]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.dataset.char!;
+        const c = CHARACTERS.find((item) => item.id === id);
+        if (!c) return;
+        if (save.unlockedCharacters.includes(id)) {
+          save.selectedCharacter = id;
+        } else if (save.coins >= c.costCoins && save.gems >= c.costGems) {
+          save.coins -= c.costCoins;
+          save.gems -= c.costGems;
+          save.unlockedCharacters.push(id);
+          save.selectedCharacter = id;
+          audioSystem.playLevelUp();
+        }
+        saveSystem.saveNow();
+        this.actions.onAppearanceChanged();
+        this.renderWardrobeModal();
+      });
+    });
+
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-sk]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.dataset.sk!;
+        const s = SIDEKICKS.find((item) => item.id === id);
+        if (!s) return;
+        if (save.unlockedSidekicks.includes(id)) {
+          save.selectedSidekick = id;
+        } else if (save.coins >= s.costCoins) {
+          save.coins -= s.costCoins;
+          save.unlockedSidekicks.push(id);
+          save.selectedSidekick = id;
+          audioSystem.playLevelUp();
+        }
+        saveSystem.saveNow();
+        this.actions.onAppearanceChanged();
+        this.renderWardrobeModal();
+      });
+    });
+  }
+
+  private renderForgeModal(): void {
+    const save = saveSystem.get();
+
+    const weaponsHtml = BLADE_WEAPONS.map((w) => {
+      const unlocked = save.unlockedWeapons.includes(w.id);
+      const equipped = save.selectedWeapon === w.id;
+      const canBuy = !unlocked && save.coins >= w.costCoins;
+      return `
+        <div class="bb-item-card ${equipped ? 'equipped' : ''}">
+          <div style="display:flex;align-items:center;gap:8px;">
+            ${w.shape === 'sword' ? ICONS.sword : ICONS.shuriken}
+            <strong class="bb-title-font" style="font-size:17px;">${w.name}</strong>
+          </div>
+          <div style="font-size:14px;color:#3DDC5A;">${w.bonusLabel}</div>
+          <button type="button" class="bb-btn ${equipped ? 'bb-btn-green' : canBuy ? 'bb-btn-orange' : ''}"
+            data-wep="${w.id}" ${!unlocked && !canBuy ? 'disabled' : ''}>
+            ${equipped ? 'Equipped' : unlocked ? 'Equip' : `Craft • ${w.costCoins}`}
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    const upgHtml = FORGE_UPGRADES.map((u) => {
+      const lvl = save.forgeLevels[u.id] ?? 0;
+      const maxed = lvl >= u.maxLevel;
+      const cost = getForgeCost(u, lvl);
+      const canBuy = !maxed && save.coins >= cost;
+      return `
+        <div class="bb-item-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong class="bb-title-font" style="font-size:17px;">${u.name}</strong>
+            <span style="color:#FFD23F;">Lv.${lvl}/${u.maxLevel}</span>
+          </div>
+          <div style="font-size:14px;color:#CBD5F5;">${u.description}</div>
+          <button type="button" class="bb-btn ${canBuy ? 'bb-btn-green' : ''}"
+            data-fupg="${u.id}" ${canBuy ? '' : 'disabled'}>
+            ${maxed ? 'MAX' : `Upgrade • ${cost}`}
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    const canAscend = save.level >= 5;
+
+    this.modalEl.innerHTML = `
+      <div class="bb-modal">
+        <div class="bb-modal-header">
+          <div class="bb-modal-title">${ICONS.anvil} FORGE</div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span class="bb-pill bb-currency-pill">${ICONS.coin} ${save.coins}</span>
+            <button type="button" class="bb-close-btn" data-close="1">X</button>
+          </div>
+        </div>
+        <div class="bb-tabs">
+          <button type="button" class="bb-tab ${this.forgeTab === 'weapons' ? 'active' : ''}" data-ftab="weapons">BLADES (4)</button>
+          <button type="button" class="bb-tab ${this.forgeTab === 'upgrades' ? 'active' : ''}" data-ftab="upgrades">UPGRADES (5)</button>
+        </div>
+        <div class="bb-grid-cards">${this.forgeTab === 'weapons' ? weaponsHtml : upgHtml}</div>
+        <div class="bb-setting-row">
+          <span>Ascend (+50% Permanent Damage • Current: ${save.ascendCount}x)</span>
+          <button type="button" class="bb-btn bb-btn-orange" data-act="ascend" ${canAscend ? '' : 'disabled'}>
+            ${canAscend ? 'Ascend Now!' : 'Reach Lv. 5'}
+          </button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-close]')?.addEventListener('click', () => this.closeModal());
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-ftab]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.forgeTab = b.dataset.ftab as 'weapons' | 'upgrades';
+        this.renderForgeModal();
+      });
+    });
+
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-wep]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.dataset.wep!;
+        const w = BLADE_WEAPONS.find((item) => item.id === id);
+        if (!w) return;
+        if (save.unlockedWeapons.includes(id)) {
+          save.selectedWeapon = id;
+        } else if (save.coins >= w.costCoins) {
+          save.coins -= w.costCoins;
+          save.unlockedWeapons.push(id);
+          save.selectedWeapon = id;
+          audioSystem.playLevelUp();
+        }
+        saveSystem.saveNow();
+        this.actions.onAppearanceChanged();
+        this.renderForgeModal();
+      });
+    });
+
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-fupg]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.dataset.fupg!;
+        const def = FORGE_UPGRADES.find((item) => item.id === id);
+        if (!def) return;
+        const lvl = save.forgeLevels[id] ?? 0;
+        const cost = getForgeCost(def, lvl);
+        if (lvl < def.maxLevel && save.coins >= cost) {
+          save.coins -= cost;
+          save.forgeLevels[id] = lvl + 1;
+          saveSystem.saveNow();
+          audioSystem.playLevelUp();
+          this.actions.onAppearanceChanged();
+          this.renderForgeModal();
+        }
+      });
+    });
+
+    this.modalEl.querySelector('[data-act="ascend"]')?.addEventListener('click', () => {
+      if (save.level < 5) return;
+      save.ascendCount += 1;
+      save.forgeLevels = { damage: 0, fireRate: 0, maxHp: 0, coinBonus: 0, speed: 0 };
+      saveSystem.saveNow();
+      audioSystem.playLevelUp();
+      this.actions.onAppearanceChanged();
+      this.renderForgeModal();
+    });
+  }
+
+  private renderDailyModal(): void {
+    const save = saveSystem.get();
+    const canClaim = saveSystem.canClaimDaily();
+    const cur = save.dailyStreak.dayIndex;
+
+    const days = DAILY_REWARD_DAYS.map((d, i) => {
+      const isToday = canClaim && i === cur;
+      const isClaimed = i < cur || (!canClaim && i === cur - 1);
+      const icon = d.type === 'gems' ? ICONS.gem : d.type === 'chest' ? ICONS.chest : ICONS.coin;
+      return `
+        <div class="bb-day-card ${isToday ? 'today' : isClaimed ? 'claimed' : ''}">
+          <span class="bb-title-font" style="font-size:15px;">Day ${d.day}</span>
+          ${icon}
+          <span class="bb-title-font" style="font-size:15px;">${d.label}</span>
+          <span style="font-size:14px;">${isClaimed ? 'OK' : isToday ? 'NOW!' : ''}</span>
+        </div>
+      `;
+    }).join('');
+
+    this.modalEl.innerHTML = `
+      <div class="bb-modal">
+        <div class="bb-modal-header">
+          <div class="bb-modal-title">${ICONS.gift} DAILY REWARDS</div>
+          <button type="button" class="bb-close-btn" data-close="1">X</button>
+        </div>
+        <div class="bb-daily-grid">${days}</div>
+        <div class="bb-btn-row">
+          <button type="button" class="bb-btn bb-btn-green" data-act="claim" ${canClaim ? '' : 'disabled'}>
+            ${canClaim ? 'Claim Reward!' : 'Claimed Today'}
+          </button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-close]')?.addEventListener('click', () => this.closeModal());
+    this.modalEl.querySelector('[data-act="claim"]')?.addEventListener('click', () => {
+      const res = saveSystem.claimDaily();
+      if (res.claimed) {
+        audioSystem.playLevelUp();
+        this.renderDailyModal();
+      }
+    });
+  }
+
+  private renderPerksModal(snap: HudSnapshot): void {
+    const list =
+      snap.activePerks.length === 0
+        ? `<div class="bb-setting-row"><span>Level up during a run to draft Perks!</span></div>`
+        : `<div class="bb-grid-cards">${snap.activePerks
+            .map(
+              (p) => `
+          <div class="bb-item-card">
+            <div style="display:flex;align-items:center;gap:8px;">
+              ${this.getPerkIcon(p.def.icon)}
+              <strong class="bb-title-font">${p.def.name} x${p.stacks}</strong>
+            </div>
+            <div style="font-size:14px;color:#CBD5F5;">${p.def.description}</div>
+          </div>
+        `
+            )
+            .join('')}</div>`;
+
+    this.modalEl.innerHTML = `
+      <div class="bb-modal">
+        <div class="bb-modal-header">
+          <div class="bb-modal-title">${ICONS.hat} ACTIVE PERKS</div>
+          <button type="button" class="bb-close-btn" data-close="1">X</button>
+        </div>
+        ${list}
+      </div>
+    `;
+    this.modalEl.querySelector('[data-close]')?.addEventListener('click', () => this.closeModal());
+  }
+
+  private renderZonesModal(snap: HudSnapshot): void {
+    const save = saveSystem.get();
+
+    const zonesHtml = ZONES.map((z) => {
+      const unlocked = snap.level >= z.unlockLevel;
+      const active = snap.zone.id === z.id;
+      return `
+        <div class="bb-item-card ${active ? 'equipped' : ''}" style="border-top:6px solid ${z.groundColor};">
+          <div class="bb-title-font" style="font-size:19px;">${z.name}</div>
+          <div style="font-size:14px;color:#CBD5F5;">${z.worldCode} • Boss: ${z.bossName}</div>
+          <button type="button" class="bb-btn ${active ? 'bb-btn-green' : ''}"
+            data-zone="${z.id}" ${unlocked ? '' : 'disabled'}>
+            ${active ? 'Current Zone' : unlocked ? 'Travel Here' : `Unlock Lv.${z.unlockLevel}`}
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    const lbHtml = save.leaderboard
+      .map(
+        (row, idx) => `
+      <div class="bb-setting-row">
+        <span>#${idx + 1} ${row.name}</span>
+        <strong class="bb-title-font" style="color:#FFD23F;">${row.score.toLocaleString()}</strong>
+      </div>
+    `
+      )
+      .join('');
+
+    this.modalEl.innerHTML = `
+      <div class="bb-modal">
+        <div class="bb-modal-header">
+          <div class="bb-modal-title">${ICONS.pin} WORLD MAP &amp; RANKS</div>
+          <button type="button" class="bb-close-btn" data-close="1">X</button>
+        </div>
+        <div class="bb-tabs">
+          <button type="button" class="bb-tab ${this.rewardsTab === 'zones' ? 'active' : ''}" data-rtab="zones">ADVENTURE ZONES</button>
+          <button type="button" class="bb-tab ${this.rewardsTab === 'leaderboard' ? 'active' : ''}" data-rtab="leaderboard">LEADERBOARD</button>
+        </div>
+        ${this.rewardsTab === 'zones' ? `<div class="bb-grid-cards">${zonesHtml}</div>` : lbHtml}
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-close]')?.addEventListener('click', () => this.closeModal());
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-rtab]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.rewardsTab = b.dataset.rtab as 'zones' | 'leaderboard';
+        this.renderZonesModal(snap);
+      });
+    });
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-zone]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.activeModal = 'none';
+        this.actions.onZoneSwitch(b.dataset.zone as ZoneId);
+      });
+    });
+  }
+
+  private renderSettingsModal(snap: HudSnapshot): void {
+    const save = saveSystem.get();
+    const s = save.settings;
+    const musicPct = Math.round(s.musicVolume * 100);
+    const sfxPct = Math.round(s.sfxVolume * 100);
+
+    this.modalEl.innerHTML = `
+      <div class="bb-modal" style="width:min(480px,94vw);">
+        <div class="bb-modal-header">
+          <div class="bb-modal-title">${ICONS.cog} SETTINGS</div>
+          <button type="button" class="bb-close-btn" data-close="1">X</button>
+        </div>
+        <div class="bb-setting-row">
+          <span>Music (${musicPct}%)</span>
+          <input type="range" min="0" max="100" value="${musicPct}" data-act="music" />
+        </div>
+        <div class="bb-setting-row">
+          <span>SFX (${sfxPct}%)</span>
+          <input type="range" min="0" max="100" value="${sfxPct}" data-act="sfx" />
+        </div>
+        <div class="bb-setting-row">
+          <span>Low Quality (${snap.qualityTier.toUpperCase()})</span>
+          <button type="button" class="bb-btn" style="min-height:36px;padding:6px 14px;" data-act="qual">
+            ${s.lowQuality ? 'ON' : 'AUTO'}
+          </button>
+        </div>
+        <div class="bb-setting-row">
+          <span>Reduced Motion (No Shake)</span>
+          <button type="button" class="bb-btn" style="min-height:36px;padding:6px 14px;" data-act="shake">
+            ${s.cameraShake ? 'OFF' : 'ON'}
+          </button>
+        </div>
+        <div class="bb-btn-row">
+          <button type="button" class="bb-btn" data-act="resume">Resume</button>
+          <button type="button" class="bb-btn bb-btn-red" data-act="restart">Restart</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-close]')?.addEventListener('click', () => this.closeModal());
+    this.modalEl.querySelector('[data-act="resume"]')?.addEventListener('click', () => this.closeModal());
+    this.modalEl.querySelector('[data-act="restart"]')?.addEventListener('click', () => {
+      this.activeModal = 'none';
+      this.actions.onRestart();
+    });
+    this.modalEl.querySelector<HTMLInputElement>('[data-act="music"]')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value) / 100;
+      audioSystem.setMusicVolume(v);
+      saveSystem.setSettings({ musicVolume: v });
+    });
+    this.modalEl.querySelector<HTMLInputElement>('[data-act="sfx"]')?.addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value) / 100;
+      audioSystem.setSfxVolume(v);
+      saveSystem.setSettings({ sfxVolume: v });
+    });
+    this.modalEl.querySelector('[data-act="qual"]')?.addEventListener('click', () => {
+      const nextLow = !save.settings.lowQuality;
+      const mode: 'auto' | QualityTier = nextLow ? 'low' : 'auto';
+      qualityScaler.setMode(mode);
+      saveSystem.setSettings({ lowQuality: nextLow, qualityMode: mode });
+      this.renderSettingsModal(snap);
+    });
+    this.modalEl.querySelector('[data-act="shake"]')?.addEventListener('click', () => {
+      saveSystem.setSettings({ cameraShake: !save.settings.cameraShake });
+      this.renderSettingsModal(snap);
+    });
+  }
+
+  private renderRunEndModal(snap: HudSnapshot): void {
+    this.modalEl.classList.remove('bb-hidden');
+    const save = saveSystem.get();
+    const isWin = snap.state === 'victory';
+    const secs = Math.floor(snap.elapsedSec);
+    const timeStr = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+
+    this.modalEl.innerHTML = `
+      <div class="bb-modal" style="width:min(540px,94vw);">
+        <div class="bb-modal-header" style="justify-content:center;">
+          <div class="bb-title-font" style="font-size:34px;color:${isWin ? '#FFD23F' : '#FF4D8D'};text-shadow:0 4px 0 #0B0F26;">
+            ${isWin ? 'RUN COMPLETE!' : 'KNOCKED OUT!'}
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center;">
+          <div class="bb-item-card">
+            ${ICONS.coin}
+            <strong class="bb-title-font" style="font-size:22px;color:#FFD23F;">${save.coins}</strong>
+            <span style="font-size:14px;">Coins</span>
+          </div>
+          <div class="bb-item-card">
+            ${ICONS.star}
+            <strong class="bb-title-font" style="font-size:22px;color:#8B5CF6;">${snap.kills}</strong>
+            <span style="font-size:14px;">Defeated</span>
+          </div>
+          <div class="bb-item-card">
+            ${ICONS.chest}
+            <strong class="bb-title-font" style="font-size:22px;color:#3FE6FF;">${timeStr}</strong>
+            <span style="font-size:14px;">Time</span>
+          </div>
+        </div>
+        <div class="bb-btn-row">
+          <button type="button" class="bb-btn bb-btn-orange" data-act="retry">RETRY</button>
+          <button type="button" class="bb-btn" data-act="wardrobe">Wardrobe</button>
+          <button type="button" class="bb-btn bb-btn-green" data-act="forge">Forge</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-act="retry"]')?.addEventListener('click', () => {
+      audioSystem.playUiClick();
+      this.activeModal = 'none';
+      this.actions.onRestart();
+    });
+    this.modalEl.querySelector('[data-act="wardrobe"]')?.addEventListener('click', () => {
+      this.activeModal = 'wardrobe';
+      this.renderWardrobeModal();
+    });
+    this.modalEl.querySelector('[data-act="forge"]')?.addEventListener('click', () => {
+      this.activeModal = 'forge';
+      this.renderForgeModal();
+    });
+  }
+}

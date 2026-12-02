@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>BLADE BUDDY</title>
+    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
+    <style>
+      @font-face {
+        font-family: 'LilitaTitle';
+        src: url('./src/assets/fonts/LilitaOne.woff2') format('woff2');
+        font-weight: 400;
+        font-display: swap;
+      }
+
+      @font-face {
+        font-family: 'NunitoBody';
+        src: url('./src/assets/fonts/NunitoExtraBold.woff2') format('woff2');
+        font-weight: 800;
+        font-display: swap;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background-color: #5BB8FF;
+        color: #ffffff;
+        font-family: 'NunitoBody', sans-serif;
+        -webkit-user-select: none;
+        -moz-user-select: none;
+        -ms-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+        touch-action: none;
+      }
+
+      #game-root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+      }
+
+      #boot-loader {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        justify-content: space-between;
+        padding: clamp(18px, 3vw, 34px);
+        background: linear-gradient(180deg, #5BB8FF 0%, #C9ECFF 65%, #7ED957 66%, #5EB83B 100%);
+        z-index: 100;
+        transition: opacity 0.28s ease-out;
+      }
+
+      #boot-loader.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      #boot-keyart {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        z-index: 0;
+      }
+
+      .boot-header {
+        position: relative;
+        z-index: 2;
+        text-align: right;
+        margin-top: 4vh;
+        max-width: min(500px, 92vw);
+      }
+
+      .boot-title {
+        font-family: 'LilitaTitle', sans-serif;
+        font-size: clamp(46px, 7.2vw, 84px);
+        line-height: 0.92;
+        color: #FFD23F;
+        -webkit-text-stroke: 3.5px #0B0F26;
+        text-shadow: 0 7px 0 #0B0F26;
+      }
+
+      .boot-tagline {
+        margin-top: 8px;
+        display: inline-block;
+        padding: 5px 16px;
+        border-radius: 14px;
+        background: #141B3A;
+        border: 3px solid #0B0F26;
+        font-family: 'LilitaTitle', sans-serif;
+        font-size: clamp(15px, 1.8vw, 20px);
+        color: #FFFFFF;
+        box-shadow: 0 4px 0 #0B0F26;
+      }
+
+      .boot-bottom {
+        position: relative;
+        z-index: 2;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .boot-progress-head {
+        width: min(680px, 92vw);
+        display: flex;
+        justify-content: space-between;
+        font-family: 'LilitaTitle', sans-serif;
+        font-size: 18px;
+        color: #FFFFFF;
+        text-shadow: 0 3px 0 #0B0F26;
+      }
+
+      .boot-track {
+        width: min(680px, 92vw);
+        height: 22px;
+        padding: 3px;
+        border-radius: 14px;
+        background: #141B3A;
+        border: 3px solid #0B0F26;
+        box-shadow: 0 4px 0 #0B0F26;
+        overflow: hidden;
+      }
+
+      .boot-fill {
+        width: 24%;
+        height: 100%;
+        border-radius: 10px;
+        background: repeating-linear-gradient(
+          -45deg,
+          #FF9F1C,
+          #FF9F1C 12px,
+          #FFD23F 12px,
+          #FFD23F 24px
+        );
+        transition: width 0.2s ease-out;
+      }
+
+      .boot-keys {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+      }
+
+      .boot-key-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 12px;
+        border-radius: 14px;
+        background: #141B3A;
+        border: 3px solid #0B0F26;
+        box-shadow: 0 4px 0 #0B0F26;
+        font-size: 14px;
+      }
+
+      .boot-cap {
+        padding: 2px 8px;
+        border-radius: 8px;
+        background: #FF9F1C;
+        border: 2px solid #0B0F26;
+        color: #0B0F26;
+        font-family: 'LilitaTitle', sans-serif;
+      }
+
+      .boot-tip {
+        padding: 4px 14px;
+        border-radius: 14px;
+        background: #141B3A;
+        border: 2.5px solid #0B0F26;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="game-root">
+      <div id="boot-loader">
+        <img id="boot-keyart" src="./assets/keyart.jpg" alt="Blade Buddy Splash Art" />
+        <div class="boot-header">
+          <div class="boot-title">BLADE<br />BUDDY</div>
+          <div class="boot-tagline">SLICE, COLLECT, GROW!</div>
+        </div>
+        <div class="boot-bottom">
+          <div class="boot-progress-head">
+            <span id="boot-status">LOADING THE WORLD...</span>
+            <span id="boot-pct">24%</span>
+          </div>
+          <div class="boot-track">
+            <div class="boot-fill" id="boot-bar-fill"></div>
+          </div>
+          <div class="boot-keys">
+            <div class="boot-key-pill"><span class="boot-cap">WASD / CLICK</span><span>Move</span></div>
+            <div class="boot-key-pill"><span class="boot-cap">SPACE</span><span>Dash</span></div>
+            <div class="boot-key-pill"><span class="boot-cap">E</span><span>Super</span></div>
+            <div class="boot-key-pill"><span class="boot-cap">B / F</span><span>Wardrobe &amp; Forge</span></div>
+          </div>
+          <div class="boot-tip">TIP: Upgrade your blades in the Forge &amp; swap heroes in the Wardrobe!</div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
