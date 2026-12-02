@@ -26,6 +26,11 @@ export class InputManager {
   private superQueued = false;
   private cycloneQueued = false;
   private isMobile = false;
+  private touchJoyId: number | null = null;
+  private touchJoyOriginX = 0;
+  private touchJoyOriginY = 0;
+  private touchJoyX = 0;
+  private touchJoyZ = 0;
 
   private cleanupFns: Array<() => void> = [];
 
@@ -37,6 +42,7 @@ export class InputManager {
       onOpenPerks: () => void;
       onOpenWardrobe: () => void;
       onOpenForge: () => void;
+      onOpenLucky: () => void;
       onEatFood: () => void;
       onPickPerk: (index: number) => void;
       onRerollPerk: () => void;
@@ -45,7 +51,12 @@ export class InputManager {
     }
   ): void {
     this.detach();
-    this.isMobile = crazyGames.getDeviceType() !== 'desktop';
+    const coarse =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches ||
+        'ontouchstart' in window ||
+        navigator.maxTouchPoints > 0);
+    this.isMobile = crazyGames.getDeviceType() !== 'desktop' || Boolean(coarse);
 
     const updateNdc = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
@@ -84,6 +95,8 @@ export class InputManager {
         callbacks.onOpenWardrobe();
       } else if (e.code === 'KeyF') {
         callbacks.onOpenForge();
+      } else if (e.code === 'KeyL') {
+        callbacks.onOpenLucky();
       } else if (e.code === 'KeyH') {
         callbacks.onEatFood();
       } else if (e.code === 'KeyM') {
@@ -109,16 +122,42 @@ export class InputManager {
     const onPointerDown = (e: PointerEvent) => {
       callbacks.onUserGesture();
       updateNdc(e.clientX, e.clientY);
+      if (e.pointerType === 'touch') {
+        const rect = canvas.getBoundingClientRect();
+        if (this.touchJoyId === null && e.clientX <= rect.left + rect.width * 0.6) {
+          this.touchJoyId = e.pointerId;
+          this.touchJoyOriginX = e.clientX;
+          this.touchJoyOriginY = e.clientY;
+          this.touchJoyX = 0;
+          this.touchJoyZ = 0;
+        }
+        return;
+      }
       if (e.button === 2) {
         this.rmbDown = true;
         this.lastPointerX = e.clientX;
-      } else if (e.button === 0 && !this.isMobile) {
+      } else if (e.button === 0) {
         this.lmbDown = true;
       }
     };
 
     const onPointerMove = (e: PointerEvent) => {
       updateNdc(e.clientX, e.clientY);
+      if (e.pointerType === 'touch' && e.pointerId === this.touchJoyId) {
+        const maxR = 46;
+        const dx = e.clientX - this.touchJoyOriginX;
+        const dy = e.clientY - this.touchJoyOriginY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 4) {
+          const clamp = Math.min(1, dist / maxR);
+          this.touchJoyX = (dx / dist) * clamp;
+          this.touchJoyZ = (dy / dist) * clamp;
+        } else {
+          this.touchJoyX = 0;
+          this.touchJoyZ = 0;
+        }
+        return;
+      }
       if (this.rmbDown) {
         const dx = e.clientX - this.lastPointerX;
         this.lastPointerX = e.clientX;
@@ -127,6 +166,11 @@ export class InputManager {
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerId === this.touchJoyId) {
+        this.touchJoyId = null;
+        this.touchJoyX = 0;
+        this.touchJoyZ = 0;
+      }
       if (e.button === 2) this.rmbDown = false;
       if (e.button === 0) this.lmbDown = false;
     };
@@ -149,6 +193,7 @@ export class InputManager {
     canvas.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     window.addEventListener('touchend', onTouchEnd, { passive: true });
     window.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('contextmenu', onContextMenu);
@@ -160,6 +205,7 @@ export class InputManager {
       () => canvas.removeEventListener('pointerdown', onPointerDown),
       () => window.removeEventListener('pointermove', onPointerMove),
       () => window.removeEventListener('pointerup', onPointerUp),
+      () => window.removeEventListener('pointercancel', onPointerUp),
       () => window.removeEventListener('touchend', onTouchEnd),
       () => window.removeEventListener('wheel', onWheel),
       () => window.removeEventListener('contextmenu', onContextMenu),
@@ -200,6 +246,9 @@ export class InputManager {
     if (x === 0 && z === 0 && (this.joyX !== 0 || this.joyZ !== 0)) {
       x = this.joyX;
       z = this.joyZ;
+    } else if (x === 0 && z === 0 && (this.touchJoyX !== 0 || this.touchJoyZ !== 0)) {
+      x = this.touchJoyX;
+      z = this.touchJoyZ;
     }
 
     const len = Math.hypot(x, z);

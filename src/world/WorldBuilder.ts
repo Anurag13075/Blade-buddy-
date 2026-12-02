@@ -229,8 +229,8 @@ export class WorldBuilder {
     plaza.position.set(0, 0.09, 13);
     this.exteriorGroup.add(plaza);
 
-    // Healing Fountain inside Safe Plaza
-    this.addFountain(this.exteriorGroup, 'exterior', 6.4, 17.5);
+    // Healing Fountain at South Edge of Safe Plaza
+    this.addFountain(this.exteriorGroup, 'exterior', 0, 20.2);
 
     // Cobblestone road straight into the Open Castle Archway
     const stoneMat = new THREE.MeshLambertMaterial({ color: TOKENS.hex.stone });
@@ -248,6 +248,7 @@ export class WorldBuilder {
     this.buildStallWithNpc(-8.0, 12.2, TOKENS.hex.primaryOrange, 'FORGE [F]', '#FFD23F', 0xff9f1c);
     this.buildStallWithNpc(8.0, 12.2, TOKENS.hex.blue, 'WARDROBE [B]', '#3FE6FF', 0x3fe6ff);
     this.buildStallWithNpc(-8.0, 18.4, TOKENS.hex.dangerPink, 'BAKERY [H]', '#FFFFFF', 0xffffff);
+    this.buildStallWithNpc(8.0, 18.4, TOKENS.hex.epicPurple, 'LUCKY WHEEL [L]', '#FFD23F', 0xffd23f);
 
     // Yellow ground chevrons pointing north into the Castle
     const arrowMat = new THREE.MeshLambertMaterial({ color: TOKENS.hex.rewardGold });

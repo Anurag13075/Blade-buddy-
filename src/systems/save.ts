@@ -1,4 +1,4 @@
-import { FoodTypeId, QualityTier, ZoneId } from '../config/gameConfig';
+import { EnchantId, FoodTypeId, QualityTier, ZoneId } from '../config/gameConfig';
 import { crazyGames } from '../sdk/crazyGames';
 
 const SAVE_KEY = 'blade_buddy_v3';
@@ -22,6 +22,12 @@ export interface BladeBuddySave {
   bestTimeSec: number;
   ascendCount: number;
   dragonsSlain: number;
+  spinTickets: number;
+  selectedEnchant: EnchantId;
+  unlockedEnchants: EnchantId[];
+  bountyIndex: number;
+  bountyProgress: number;
+  bountiesCompleted: number;
   unlockedZones: ZoneId[];
   selectedCharacter: string;
   unlockedCharacters: string[];
@@ -50,6 +56,12 @@ const DEFAULT_SAVE: BladeBuddySave = {
   bestTimeSec: 0,
   ascendCount: 0,
   dragonsSlain: 0,
+  spinTickets: 2,
+  selectedEnchant: 'none',
+  unlockedEnchants: ['none'],
+  bountyIndex: 0,
+  bountyProgress: 0,
+  bountiesCompleted: 0,
   unlockedZones: ['meadow'],
   selectedCharacter: 'blade_kid',
   unlockedCharacters: ['blade_kid'],
@@ -130,6 +142,9 @@ export class SaveSystem {
         unlockedSidekicks: Array.isArray(p.unlockedSidekicks)
           ? Array.from(new Set(['pup_bot', ...p.unlockedSidekicks]))
           : base.unlockedSidekicks,
+        unlockedEnchants: Array.isArray(p.unlockedEnchants)
+          ? Array.from(new Set(['none', ...p.unlockedEnchants])) as EnchantId[]
+          : base.unlockedEnchants,
       };
     } catch {
       this.data = cloneDefault();

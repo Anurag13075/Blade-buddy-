@@ -3,6 +3,33 @@ export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
 export type ZoneId = 'meadow' | 'sugar' | 'lava';
 export type EnemyTypeId = 'gloop' | 'sprout' | 'boulder' | 'splitty' | 'zippy' | 'drake' | 'knight' | 'golem' | 'pinata';
 export type FoodTypeId = 'apple' | 'drumstick' | 'pie';
+export type EnchantId = 'none' | 'inferno' | 'tesla' | 'vampire';
+
+export interface EnchantDef {
+  id: EnchantId;
+  name: string;
+  description: string;
+  costCoins: number;
+  costGems: number;
+  colorHex: number;
+  cssColor: string;
+}
+
+export interface BountyDef {
+  id: string;
+  kind: 'kills' | 'tnt' | 'combo' | 'castle' | 'chest' | 'dragon';
+  title: string;
+  goal: number;
+  rewardCoins: number;
+  rewardGems: number;
+}
+
+export interface WheelSliceDef {
+  id: 'coins_big' | 'gems_jackpot' | 'ticket_food' | 'level_up' | 'fury_rush' | 'coins_mid';
+  label: string;
+  color: string;
+  textColor: string;
+}
 
 export interface FoodDef {
   id: FoodTypeId;
@@ -487,3 +514,60 @@ export const ENEMY_STATS: Record<
   golem: { name: 'Stone Gatekeeper', radius: 2.1, hp: 360, speed: 2.3, damage: 22, coinValue: 160, xpValue: 90, colorHex: 0x64748b },
   pinata: { name: 'Loot Pinata', radius: 1.15, hp: 95, speed: 5.2, damage: 0, coinValue: 220, xpValue: 65, colorHex: 0xffd23f },
 };
+
+export const ENCHANT_DEFS: readonly EnchantDef[] = [
+  {
+    id: 'none',
+    name: 'Pure Steel',
+    description: 'Clean razor-sharp classic blades.',
+    costCoins: 0,
+    costGems: 0,
+    colorHex: 0x3fe6ff,
+    cssColor: '#3FE6FF',
+  },
+  {
+    id: 'inferno',
+    name: 'Inferno Edge',
+    description: 'Every hit splashes blazing fire AoE around monsters!',
+    costCoins: 350,
+    costGems: 0,
+    colorHex: 0xff9f1c,
+    cssColor: '#FF9F1C',
+  },
+  {
+    id: 'tesla',
+    name: 'Tesla Core',
+    description: 'Every 3rd throw blasts automatic Chain Lightning!',
+    costCoins: 550,
+    costGems: 0,
+    colorHex: 0x3fe6ff,
+    cssColor: '#3FE6FF',
+  },
+  {
+    id: 'vampire',
+    name: 'Vampire Fang',
+    description: 'Every monster defeat heals +4 HP immediately!',
+    costCoins: 0,
+    costGems: 12,
+    colorHex: 0xff4d8d,
+    cssColor: '#FF4D8D',
+  },
+];
+
+export const BOUNTY_DEFS: readonly BountyDef[] = [
+  { id: 'b_kills', kind: 'kills', title: 'Defeat 12 Monsters', goal: 12, rewardCoins: 140, rewardGems: 2 },
+  { id: 'b_tnt', kind: 'tnt', title: 'Detonate 2 TNT Barrels', goal: 2, rewardCoins: 180, rewardGems: 3 },
+  { id: 'b_combo', kind: 'combo', title: 'Reach 15x Hit Combo', goal: 15, rewardCoins: 220, rewardGems: 4 },
+  { id: 'b_castle', kind: 'castle', title: 'Step Inside Castle Hall', goal: 1, rewardCoins: 200, rewardGems: 3 },
+  { id: 'b_chest', kind: 'chest', title: 'Smash 2 Castle Chests', goal: 2, rewardCoins: 280, rewardGems: 6 },
+  { id: 'b_dragon', kind: 'dragon', title: 'Slay the Zone Dragon!', goal: 1, rewardCoins: 500, rewardGems: 12 },
+];
+
+export const WHEEL_SLICES: readonly WheelSliceDef[] = [
+  { id: 'coins_big', label: '500 COINS', color: '#FFD23F', textColor: '#0B0F26' },
+  { id: 'gems_jackpot', label: '12 GEMS', color: '#3FE6FF', textColor: '#0B0F26' },
+  { id: 'ticket_food', label: '2 PIES', color: '#FF4D8D', textColor: '#FFFFFF' },
+  { id: 'level_up', label: 'INSTANT LV+', color: '#8B5CF6', textColor: '#FFFFFF' },
+  { id: 'fury_rush', label: 'FEVER 15s', color: '#FF9F1C', textColor: '#0B0F26' },
+  { id: 'coins_mid', label: '220 COINS', color: '#3DDC5A', textColor: '#0B0F26' },
+];

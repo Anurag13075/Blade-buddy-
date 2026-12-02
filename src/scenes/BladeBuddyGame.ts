@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import {
   BLADE_WEAPONS,
+  BOUNTY_DEFS,
+  BountyDef,
   CHARACTERS,
+  ENCHANT_DEFS,
   ENEMY_STATS,
   EnemyTypeId,
   FOODS,
@@ -10,6 +13,8 @@ import {
   PerkDef,
   SIDEKICKS,
   SIM_CONFIG,
+  WHEEL_SLICES,
+  WheelSliceDef,
   ZONES,
   ZoneDef,
   ZoneId,
@@ -30,6 +35,7 @@ import { WorldBuilder } from '../world/WorldBuilder';
 
 export type RunState = 'playing' | 'levelup' | 'paused' | 'victory' | 'gameover';
 export type QuestStage = 'meadow_waves' | 'gatekeeper' | 'enter_castle' | 'dragon_boss';
+export type StationId = 'none' | 'forge' | 'wardrobe' | 'bakery' | 'lucky';
 
 export interface FloatingDamageView {
   active: boolean;
@@ -56,6 +62,13 @@ export interface HudSnapshot {
   objectiveText: string;
   compassLabel: string;
   compassAngleDeg: number;
+  nearStation: StationId;
+  bountyTitle: string;
+  bountyProgress: number;
+  bountyGoal: number;
+  bountyRewardText: string;
+  spinTickets: number;
+  worldEventLabel: string;
   toastTitle: string;
   toastBody: string;
   hp: number;
@@ -378,6 +391,12 @@ export class BladeBuddyGame {
   private banquetCooldown = 0;
   private pinataTimer = 18;
   private trapDamageCooldown = 0;
+  private throwVolleyCount = 0;
+  private worldEventTimer = 28;
+  private goldShowerTimer = 0;
+  private goldShowerTick = 0;
+  private camDistance: number = SIM_CONFIG.camera.distance;
+  private camHeight: number = SIM_CONFIG.camera.height;
 
   // Dragon Boss (3-phase!)
   private dragonActive = false;
@@ -457,8 +476,9 @@ export class BladeBuddyGame {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    const aspect = Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight);
+    const aspect = Math.max(0.3, container.clientWidth) / Math.max(1, container.clientHeight);
     this.camera = new THREE.PerspectiveCamera(SIM_CONFIG.camera.fov, aspect, 0.5, 200);
+    this.updateResponsiveCamera(aspect);
 
     this.world.build(this.scene, this.currentZone);
 
@@ -495,6 +515,22 @@ export class BladeBuddyGame {
     this.loop(this.lastTimeMs);
   }
 
+  private updateResponsiveCamera(aspect: number): void {
+    // Widen vertical FOV & pull camera slightly back on portrait phones so players see wide!
+    if (aspect < 1) {
+      const stretch = Math.min(1.5, 1 / Math.max(0.55, aspect));
+      this.camera.fov = Math.min(72, SIM_CONFIG.camera.fov * (0.95 + (stretch - 1) * 0.65));
+      this.camDistance = SIM_CONFIG.camera.distance + (stretch - 1) * 2.4;
+      this.camHeight = SIM_CONFIG.camera.height + (stretch - 1) * 1.4;
+    } else {
+      this.camera.fov = SIM_CONFIG.camera.fov;
+      this.camDistance = SIM_CONFIG.camera.distance;
+      this.camHeight = SIM_CONFIG.camera.height;
+    }
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+  }
+
   private handleResize = (): void => {
     if (this.disposed) return;
     const w = Math.max(1, this.container.clientWidth);
@@ -502,8 +538,7 @@ export class BladeBuddyGame {
     const dpr = Math.min(window.devicePixelRatio || 1, SIM_CONFIG.maxDpr);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.updateResponsiveCamera(w / h);
   };
 
   private initInstancedPools(): void {
@@ -678,6 +713,66 @@ export class BladeBuddyGame {
     return true;
   }
 
+  public spinLuckyWheel(useCoins: boolean): WheelSliceDef | null {
+    const save = saveSystem.get();
+    if (useCoins) {
+      if (save.coins < 120) return null;
+      save.coins -= 120;
+    } else {
+      if (save.spinTickets <= 0) return null;
+      save.spinTickets -= 1;
+    }
+    const idx = Math.floor(Math.random() * WHEEL_SLICES.length);
+    const slice = WHEEL_SLICES[idx]!;
+    if (slice.id === 'coins_big') save.coins += 500;
+    else if (slice.id === 'coins_mid') save.coins += 220;
+    else if (slice.id === 'gems_jackpot') save.gems += 12;
+    else if (slice.id === 'ticket_food') save.foodBag.pie = (save.foodBag.pie ?? 0) + 2;
+    else if (slice.id === 'level_up') this.grantXp(this.xpToNext);
+    else if (slice.id === 'fury_rush') this.feverTimer = 15;
+    audioSystem.playFever();
+    saveSystem.saveNow();
+    this.emitHud();
+    return slice;
+  }
+
+  public ascendHero(): boolean {
+    const save = saveSystem.get();
+    if (save.dragonsSlain < 1 && this.level < 8) return false;
+    save.ascendCount += 1;
+    save.gems += 10;
+    audioSystem.playFever();
+    saveSystem.saveNow();
+    this.resetRun();
+    this.showToast(`ASCENSION ${save.ascendCount}!`, '+50% Permanent Damage & Coin Multiplier!');
+    return true;
+  }
+
+  private progressBounty(kind: BountyDef['kind'], amount: number): void {
+    const save = saveSystem.get();
+    const cur = BOUNTY_DEFS[save.bountyIndex % BOUNTY_DEFS.length]!;
+    if (cur.kind !== kind) return;
+    if (kind === 'combo') {
+      save.bountyProgress = Math.max(save.bountyProgress, amount);
+    } else {
+      save.bountyProgress += amount;
+    }
+    if (save.bountyProgress >= cur.goal) {
+      save.coins += cur.rewardCoins;
+      save.gems += cur.rewardGems;
+      save.spinTickets += 1;
+      save.bountiesCompleted += 1;
+      save.bountyIndex = (save.bountyIndex + 1) % BOUNTY_DEFS.length;
+      save.bountyProgress = 0;
+      audioSystem.playLevelUp();
+      this.spawnPopParticles(this.heroX, 1.5, this.heroZ, TOKENS.hex.rewardGold, 22);
+      this.showToast('BOUNTY COMPLETE!', `+${cur.rewardCoins} Coins, +${cur.rewardGems} Gems & +1 Spin Ticket!`);
+      saveSystem.saveNow();
+    } else {
+      saveSystem.markDirty();
+    }
+  }
+
   private applyFoodEffect(id: FoodTypeId): void {
     const def = FOODS[id];
     this.hp = Math.min(this.maxHp, this.hp + def.healHp);
@@ -699,9 +794,10 @@ export class BladeBuddyGame {
     const charDef = CHARACTERS.find((c) => c.id === save.selectedCharacter) ?? CHARACTERS[0]!;
     const skDef = SIDEKICKS.find((s) => s.id === save.selectedSidekick) ?? SIDEKICKS[0]!;
     const wep = BLADE_WEAPONS.find((w) => w.id === save.selectedWeapon) ?? BLADE_WEAPONS[0]!;
+    const ench = ENCHANT_DEFS.find((en) => en.id === save.selectedEnchant);
     this.hero.applyCharacter(charDef);
     this.hero.applySidekick(skDef);
-    this.hero.applyWeaponColor(wep.colorHex);
+    this.hero.applyWeaponColor(ench && ench.id !== 'none' ? ench.colorHex : wep.colorHex);
     this.refreshDerivedStats();
   }
 
@@ -774,6 +870,10 @@ export class BladeBuddyGame {
     this.banquetCooldown = 0;
     this.pinataTimer = 16;
     this.trapDamageCooldown = 0;
+    this.throwVolleyCount = 0;
+    this.worldEventTimer = 26;
+    this.goldShowerTimer = 0;
+    this.goldShowerTick = 0;
 
     this.dragonActive = false;
     this.dragonSlainThisRun = false;
@@ -826,6 +926,7 @@ export class BladeBuddyGame {
     this.questStage = 'dragon_boss';
     this.world.setArea('castle');
     audioSystem.playPortalWhoosh();
+    this.progressBounty('castle', 1);
 
     for (const e of this.enemies) e.active = false;
     for (const p of this.projectiles) p.active = false;
@@ -1301,8 +1402,44 @@ export class BladeBuddyGame {
           );
         }
         audioSystem.playThrow();
+        this.throwVolleyCount += 1;
+        if (save.selectedEnchant === 'tesla' && this.throwVolleyCount % 3 === 0) {
+          const near = this.findBestTarget(throwRange);
+          if (near) {
+            const targetEnemy = this.enemies.find((en) => en.active && en.x === near.x && en.z === near.z);
+            if (targetEnemy) {
+              this.triggerChainLightning(targetEnemy, this.computeBladeDamage(charDef, skDef, wep) * 0.7, 3);
+            }
+          }
+        }
       } else {
         this.throwCooldown = 0.08;
+      }
+    }
+
+    // World Surprise Events (Gold Meteor Shower & Crowned Elite Ambush!)
+    this.worldEventTimer -= dt;
+    if (this.worldEventTimer <= 0) {
+      this.worldEventTimer = 34;
+      if (Math.random() < 0.55) {
+        this.goldShowerTimer = 8.5;
+        this.goldShowerTick = 0.2;
+        audioSystem.playFever();
+        this.showToast('GOLD METEOR SHOWER!', 'Catch falling Coins raining around you!');
+      } else {
+        this.spawnEnemy('pinata', this.heroX + (Math.random() - 0.5) * 14, Math.max(-20, this.heroZ - 8));
+        audioSystem.playBossRoar();
+        this.showToast('ROYAL LOOT PINATA!', 'Smash it for Gems & Royal Pie!');
+      }
+    }
+    if (this.goldShowerTimer > 0) {
+      this.goldShowerTimer = Math.max(0, this.goldShowerTimer - dt);
+      this.goldShowerTick -= dt;
+      if (this.goldShowerTick <= 0) {
+        this.goldShowerTick = 0.55;
+        const a = Math.random() * Math.PI * 2;
+        const dist = 2 + Math.random() * 5.5;
+        this.spawnCoinBurst(this.heroX + Math.cos(a) * dist, this.heroZ + Math.sin(a) * dist, 28, 2);
       }
     }
 
@@ -1414,6 +1551,18 @@ export class BladeBuddyGame {
           const zapStacks = this.perkStacks.get('chain_zap') ?? 0;
           if (zapStacks > 0) {
             this.triggerChainLightning(e, p.damage * (0.4 + zapStacks * 0.15), zapStacks + 1);
+          }
+
+          // Inferno Edge Enchant AoE Burn!
+          if (save.selectedEnchant === 'inferno') {
+            this.spawnPopParticles(e.x, 1.0, e.z, TOKENS.hex.primaryOrange, 7);
+            for (const other of this.enemies) {
+              if (!other.active || other.id === e.id) continue;
+              if (Math.hypot(other.x - e.x, other.z - e.z) <= 2.6) {
+                other.hp -= p.damage * 0.28;
+                other.flashTimer = 0.08;
+              }
+            }
           }
 
           if (p.bouncesLeft > 0) {
@@ -1851,6 +2000,8 @@ export class BladeBuddyGame {
       save.gems += 15;
       save.dragonsSlain += 1;
       save.coins += 350;
+      save.spinTickets += 1;
+      this.progressBounty('dragon', 1);
       if (this.currentZone.id === 'meadow' && !save.unlockedZones.includes('sugar')) {
         save.unlockedZones.push('sugar');
       } else if (this.currentZone.id === 'sugar' && !save.unlockedZones.includes('lava')) {
@@ -1881,6 +2032,7 @@ export class BladeBuddyGame {
 
       if (prop.isTnt) {
         // KABOOM!! Chain Explosion!
+        this.progressBounty('tnt', 1);
         audioSystem.playExplosion();
         this.spawnShockwave(prop.x, prop.z, 6.8, TOKENS.hex.primaryOrange);
         this.spawnPopParticles(prop.x, 1.2, prop.z, TOKENS.hex.primaryOrange, 26);
@@ -1910,6 +2062,7 @@ export class BladeBuddyGame {
       this.spawnCoinBurst(prop.x, prop.z, prop.isChest ? 105 : 40, prop.isChest ? 5 : 3);
       if (prop.isChest) {
         saveSystem.get().gems += 3;
+        this.progressBounty('chest', 1);
         this.spawnFoodDrop(prop.x, prop.z, Math.random() < 0.5 ? 'pie' : 'drumstick');
         this.spawnDamagePop(prop.x, 2.2, prop.z, '+3 GEMS!', true);
       } else {
@@ -1938,6 +2091,7 @@ export class BladeBuddyGame {
   private registerComboHit(): void {
     this.comboCount += 1;
     this.comboTimer = 3.2;
+    this.progressBounty('combo', this.comboCount);
     if (this.comboCount > 0 && this.comboCount % 15 === 0) {
       this.feverTimer = 9.0;
       audioSystem.playFever();
@@ -2164,6 +2318,10 @@ export class BladeBuddyGame {
 
       const save = saveSystem.get();
       save.totalKills += 1;
+      this.progressBounty('kills', 1);
+      if (save.selectedEnchant === 'vampire') {
+        this.hp = Math.min(this.maxHp, this.hp + 4);
+      }
       saveSystem.markDirty();
 
       const stats = ENEMY_STATS[e.kind];
@@ -2330,8 +2488,8 @@ export class BladeBuddyGame {
   }
 
   private syncCameraImmediate(): void {
-    const d = SIM_CONFIG.camera.distance;
-    const h = SIM_CONFIG.camera.height;
+    const d = this.camDistance;
+    const h = this.camHeight;
     this.camera.position.set(
       this.heroX + Math.sin(this.camYaw) * d,
       h,
@@ -2369,8 +2527,8 @@ export class BladeBuddyGame {
       this.heroAuraRing.visible = false;
     }
 
-    const d = SIM_CONFIG.camera.distance;
-    const h = SIM_CONFIG.camera.height;
+    const d = this.camDistance;
+    const h = this.camHeight;
     this.camDesired.set(
       ix + Math.sin(this.camYaw) * d,
       h + this.heroY * 0.4,
@@ -2780,6 +2938,15 @@ export class BladeBuddyGame {
     const golem = this.enemies.find((e) => e.active && e.kind === 'golem');
     const bossActive = this.dragonActive || Boolean(golem);
     const compass = this.getCompass();
+    const curBounty = BOUNTY_DEFS[save.bountyIndex % BOUNTY_DEFS.length]!;
+
+    let nearStation: StationId = 'none';
+    if (this.area === 'exterior') {
+      if (Math.hypot(this.heroX + 8.0, this.heroZ - 12.2) < 3.4) nearStation = 'forge';
+      else if (Math.hypot(this.heroX - 8.0, this.heroZ - 12.2) < 3.4) nearStation = 'wardrobe';
+      else if (Math.hypot(this.heroX + 8.0, this.heroZ - 18.4) < 3.4) nearStation = 'bakery';
+      else if (Math.hypot(this.heroX - 8.0, this.heroZ - 18.4) < 3.4) nearStation = 'lucky';
+    }
 
     this.onHudUpdate({
       state: this.runState,
@@ -2788,6 +2955,13 @@ export class BladeBuddyGame {
       objectiveText: this.getObjectiveText(),
       compassLabel: compass.label,
       compassAngleDeg: compass.angleDeg,
+      nearStation,
+      bountyTitle: curBounty.title,
+      bountyProgress: Math.min(curBounty.goal, save.bountyProgress),
+      bountyGoal: curBounty.goal,
+      bountyRewardText: `+${curBounty.rewardCoins} & ${curBounty.rewardGems}G`,
+      spinTickets: save.spinTickets,
+      worldEventLabel: this.goldShowerTimer > 0 ? `GOLD SHOWER 0:${String(Math.ceil(this.goldShowerTimer)).padStart(2, '0')}` : '',
       toastTitle: this.toastTimer > 0 ? this.toastTitle : '',
       toastBody: this.toastTimer > 0 ? this.toastBody : '',
       hp: Math.ceil(this.hp),

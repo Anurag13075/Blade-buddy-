@@ -58,4 +58,6 @@ export const ICONS = {
   pause: `<svg viewBox="0 0 28 28" width="20" height="20" fill="none"><rect x="6" y="5" width="5.5" height="18" rx="2" fill="#FFFFFF" stroke="#0B0F26" stroke-width="2.2"/><rect x="16.5" y="5" width="5.5" height="18" rx="2" fill="#FFFFFF" stroke="#0B0F26" stroke-width="2.2"/></svg>`,
 
   compass: `<svg viewBox="0 0 28 28" width="22" height="22" fill="none"><polygon points="14,3 22,22 14,18 6,22" fill="#3FE6FF" stroke="#0B0F26" stroke-width="2.4" stroke-linejoin="round"/></svg>`,
+
+  wheel: `<svg viewBox="0 0 28 28" width="22" height="22" fill="none"><circle cx="14" cy="14" r="10.5" fill="#FFD23F" stroke="#0B0F26" stroke-width="2.4"/><path d="M14 3.5V24.5M4.8 8.8l18.4 10.4M23.2 8.8L4.8 19.2" stroke="#0B0F26" stroke-width="2"/><circle cx="14" cy="14" r="3.2" fill="#FF4D8D" stroke="#0B0F26" stroke-width="2"/></svg>`,
 } as const;

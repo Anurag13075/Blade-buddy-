@@ -2,6 +2,7 @@ import {
   BLADE_WEAPONS,
   CHARACTERS,
   DAILY_REWARD_DAYS,
+  ENCHANT_DEFS,
   FOODS,
   FoodTypeId,
   FORGE_UPGRADES,
@@ -10,10 +11,12 @@ import {
   QualityTier,
   SIDEKICKS,
   SIM_CONFIG,
+  WHEEL_SLICES,
+  WheelSliceDef,
   ZONES,
   ZoneId,
 } from '../config/gameConfig';
-import { HudSnapshot } from '../scenes/BladeBuddyGame';
+import { HudSnapshot, StationId } from '../scenes/BladeBuddyGame';
 import { audioSystem } from '../systems/audio';
 import { inputManager } from '../systems/input';
 import { qualityScaler } from '../systems/quality';
@@ -31,17 +34,20 @@ export interface HudActions {
   onCycloneClick: () => void;
   onEatFood: () => void;
   onBuyFood: (id: FoodTypeId) => boolean;
+  onSpinWheel: (useCoins: boolean) => WheelSliceDef | null;
+  onAscendHero: () => boolean;
   onAppearanceChanged: () => void;
   onZoneSwitch: (zoneId: ZoneId) => void;
 }
 
-type ActiveModal = 'none' | 'wardrobe' | 'forge' | 'daily' | 'perks' | 'zones' | 'bakery' | 'settings';
+type ActiveModal = 'none' | 'wardrobe' | 'forge' | 'daily' | 'perks' | 'zones' | 'bakery' | 'lucky' | 'settings';
 
 export class HudOverlay {
   private root: HTMLElement;
   private actions: HudActions;
 
   private worldOverlayEl!: HTMLDivElement;
+  private screenFxEl!: HTMLDivElement;
   private dmgEls: HTMLDivElement[] = [];
   private hpBarEls: HTMLDivElement[] = [];
   private hpFillEls: HTMLDivElement[] = [];
@@ -55,6 +61,7 @@ export class HudOverlay {
   private xpFillEl!: HTMLDivElement;
   private xpNumEl!: HTMLSpanElement;
   private objTextEl!: HTMLSpanElement;
+  private bountyTextEl!: HTMLSpanElement;
   private buffPillEl!: HTMLDivElement;
   private buffTextEl!: HTMLSpanElement;
   private comboPillEl!: HTMLDivElement;
@@ -62,6 +69,9 @@ export class HudOverlay {
   private shrinePillEl!: HTMLDivElement;
   private shrineTextEl!: HTMLSpanElement;
   private dailyDotEl!: HTMLSpanElement;
+  private luckyDotEl!: HTMLSpanElement;
+  private interactBtnEl!: HTMLButtonElement;
+  private interactLabelEl!: HTMLSpanElement;
 
   private toastEl!: HTMLDivElement;
   private toastTitleEl!: HTMLDivElement;
@@ -92,8 +102,12 @@ export class HudOverlay {
 
   private activeModal: ActiveModal = 'none';
   private wardrobeTab: 'characters' | 'sidekicks' = 'characters';
-  private forgeTab: 'weapons' | 'upgrades' = 'weapons';
+  private forgeTab: 'weapons' | 'upgrades' | 'enchants' = 'weapons';
   private rewardsTab: 'zones' | 'leaderboard' = 'zones';
+  private wheelAngle = 0;
+  private wheelSpinning = false;
+  private wheelLastPrize = '';
+  private nearStationNow: StationId = 'none';
   private lastSnap: HudSnapshot | null = null;
   private lastRunState = '';
 
@@ -152,9 +166,12 @@ export class HudOverlay {
           </div>
         </div>
 
-        <button type="button" class="bb-pill bb-obj-pill" data-open="zones" style="color:#fff;">
-          <span class="bb-obj-badge">!</span>
-          <span style="font-size:14px;" data-el="obj-text">Wave 1/2 • Defeat 0/8</span>
+        <button type="button" class="bb-pill bb-obj-pill" data-open="zones" style="color:#fff;flex-direction:column;align-items:flex-start;gap:3px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="bb-obj-badge">!</span>
+            <span style="font-size:13px;" data-el="obj-text">Wave 1/2 • Defeat 0/8</span>
+          </div>
+          <span style="font-size:12px;color:#FFD23F;" data-el="bounty-text">Bounty: Defeat 12 Monsters (0/12)</span>
         </button>
 
         <div class="bb-pill bb-buff-pill bb-hidden" data-el="buff-pill">
@@ -185,6 +202,12 @@ export class HudOverlay {
             ${ICONS.calendar}
             <span>DAILY</span>
             <span class="bb-notif-dot bb-hidden" data-el="daily-dot"></span>
+          </button>
+          <div class="bb-nav-divider"></div>
+          <button type="button" class="bb-nav-btn" data-open="lucky">
+            ${ICONS.wheel}
+            <span>SPIN</span>
+            <span class="bb-notif-dot bb-hidden" data-el="lucky-dot"></span>
           </button>
         </div>
 
@@ -263,10 +286,14 @@ export class HudOverlay {
         </button>
       </div>
 
-      <!-- Bottom-Center: Controls Hint Pill -->
-      <div style="grid-column:2;grid-row:3;justify-self:center;align-self:end;pointer-events:none;">
-        <div class="bb-pill" data-el="hint-pill" style="padding:6px 14px;font-size:14px;color:#FFD23F;">
-          WASD Move • SPACE Dash • Q Spin • E Super • H Eat Food
+      <!-- Bottom-Center: Interactive Station CTA + Controls Hint Pill -->
+      <div class="bb-bottom-center">
+        <button type="button" class="bb-interact-btn bb-hidden" data-el="interact-btn">
+          ${ICONS.star}
+          <span data-el="interact-label">OPEN FORGE</span>
+        </button>
+        <div class="bb-pill" data-el="hint-pill" style="padding:6px 14px;font-size:13px;color:#FFD23F;">
+          ${inputManager.isMobileLayout() ? 'Drag Left to Move • Tap Skills on Right!' : 'WASD Move • SPACE Dash • Q Spin • E Super • H Eat Food'}
         </div>
       </div>
 
@@ -290,10 +317,14 @@ export class HudOverlay {
       </div>
     `;
 
+    this.screenFxEl = document.createElement('div');
+    this.screenFxEl.className = 'bb-screen-fx';
+
     this.modalEl = document.createElement('div');
     this.modalEl.className = 'bb-modal-backdrop bb-hidden';
 
     this.root.appendChild(this.worldOverlayEl);
+    this.root.appendChild(this.screenFxEl);
     this.root.appendChild(this.overlayEl);
     this.root.appendChild(this.modalEl);
 
@@ -310,6 +341,7 @@ export class HudOverlay {
     this.xpFillEl = q('xp-fill');
     this.xpNumEl = q('xp-num');
     this.objTextEl = q('obj-text');
+    this.bountyTextEl = q('bounty-text');
     this.buffPillEl = q('buff-pill');
     this.buffTextEl = q('buff-text');
     this.comboPillEl = q('combo-pill');
@@ -317,6 +349,9 @@ export class HudOverlay {
     this.shrinePillEl = q('shrine-pill');
     this.shrineTextEl = q('shrine-text');
     this.dailyDotEl = q('daily-dot');
+    this.luckyDotEl = q('lucky-dot');
+    this.interactBtnEl = q('interact-btn');
+    this.interactLabelEl = q('interact-label');
 
     this.toastEl = q('toast');
     this.toastTitleEl = q('toast-title');
@@ -364,6 +399,14 @@ export class HudOverlay {
       audioSystem.unlock();
       audioSystem.playUiClick();
       this.actions.onPauseToggle();
+    });
+
+    this.interactBtnEl.addEventListener('click', () => {
+      audioSystem.unlock();
+      audioSystem.playUiClick();
+      if (this.nearStationNow !== 'none') {
+        this.openModal(this.nearStationNow);
+      }
     });
 
     this.cycloneBtnEl.addEventListener('click', () => {
@@ -455,7 +498,25 @@ export class HudOverlay {
     this.xpNumEl.textContent = `${Math.floor(snap.xp)} / ${snap.xpToNext}`;
 
     this.objTextEl.textContent = snap.objectiveText;
+    this.bountyTextEl.textContent = `Bounty: ${snap.bountyTitle} (${snap.bountyProgress}/${snap.bountyGoal}) • ${snap.bountyRewardText}`;
     this.dailyDotEl.classList.toggle('bb-hidden', !saveSystem.canClaimDaily());
+    this.luckyDotEl.classList.toggle('bb-hidden', snap.spinTickets <= 0);
+    this.nearStationNow = snap.nearStation;
+    if (snap.nearStation !== 'none' && snap.state === 'playing') {
+      const names: Record<Exclude<StationId, 'none'>, string> = {
+        forge: 'OPEN FORGE',
+        wardrobe: 'OPEN WARDROBE',
+        bakery: 'OPEN BAKERY',
+        lucky: 'SPIN LUCKY WHEEL!',
+      };
+      this.interactBtnEl.classList.remove('bb-hidden');
+      this.interactLabelEl.textContent = names[snap.nearStation];
+    } else {
+      this.interactBtnEl.classList.add('bb-hidden');
+    }
+
+    this.screenFxEl.classList.toggle('low-hp', snap.hp > 0 && snap.hp / Math.max(1, snap.maxHp) < 0.32);
+    this.screenFxEl.classList.toggle('fever', snap.feverRemaining > 0);
     this.zoneLabelEl.textContent = snap.area === 'castle' ? 'Castle Hall' : snap.zone.worldCode;
     this.goalTextEl.textContent =
       snap.area === 'castle'
@@ -481,6 +542,9 @@ export class HudOverlay {
     if (snap.shrineBuffRemaining > 0) {
       this.shrinePillEl.classList.remove('bb-hidden');
       this.shrineTextEl.textContent = `${snap.shrineBuffLabel} 0:${String(Math.ceil(snap.shrineBuffRemaining)).padStart(2, '0')}`;
+    } else if (snap.worldEventLabel) {
+      this.shrinePillEl.classList.remove('bb-hidden');
+      this.shrineTextEl.textContent = snap.worldEventLabel;
     } else {
       this.shrinePillEl.classList.add('bb-hidden');
     }
@@ -624,7 +688,69 @@ export class HudOverlay {
     else if (this.activeModal === 'perks') this.renderPerksModal(snap);
     else if (this.activeModal === 'zones') this.renderZonesModal(snap);
     else if (this.activeModal === 'bakery') this.renderBakeryModal();
+    else if (this.activeModal === 'lucky') this.renderLuckyWheelModal();
     else this.renderSettingsModal(snap);
+  }
+
+  private renderLuckyWheelModal(): void {
+    const save = saveSystem.get();
+    const canTicket = save.spinTickets > 0 && !this.wheelSpinning;
+    const canCoins = save.coins >= 120 && !this.wheelSpinning;
+
+    const legend = WHEEL_SLICES.map(
+      (s) => `<span style="padding:3px 9px;border-radius:10px;background:${s.color};color:${s.textColor};border:2px solid #0B0F26;font-size:12px;">${s.label}</span>`
+    ).join('');
+
+    this.modalEl.innerHTML = `
+      <div class="bb-modal" style="width:min(540px,95vw);">
+        <div class="bb-modal-header">
+          <div class="bb-modal-title">${ICONS.wheel} LUCKY WHEEL</div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="bb-pill bb-currency-pill" style="font-size:14px;">${ICONS.wheel} ${save.spinTickets}</span>
+            <span class="bb-pill bb-currency-pill" style="font-size:14px;">${ICONS.coin} ${save.coins}</span>
+            <button type="button" class="bb-close-btn" data-close="1">X</button>
+          </div>
+        </div>
+        <div class="bb-wheel-stage">
+          <div class="bb-wheel-pointer"></div>
+          <div class="bb-wheel-disc" data-el="wheel-disc" style="transform:rotate(${this.wheelAngle}deg);">
+            <div class="bb-wheel-hub">SPIN!</div>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;">${legend}</div>
+        ${this.wheelLastPrize ? `<div class="bb-setting-row" style="justify-content:center;color:#FFD23F;font-family:'LilitaTitle',sans-serif;font-size:18px;">WON: ${this.wheelLastPrize}!</div>` : ''}
+        <div class="bb-btn-row">
+          <button type="button" class="bb-btn bb-btn-green" data-spin="ticket" ${canTicket ? '' : 'disabled'}>
+            Free Spin (${save.spinTickets} Tickets)
+          </button>
+          <button type="button" class="bb-btn bb-btn-orange" data-spin="coins" ${canCoins ? '' : 'disabled'}>
+            Spin • 120 Coins
+          </button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-close]')?.addEventListener('click', () => this.closeModal());
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-spin]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (this.wheelSpinning) return;
+        const useCoins = b.dataset.spin === 'coins';
+        const prize = this.actions.onSpinWheel(useCoins);
+        if (!prize) return;
+        const idx = WHEEL_SLICES.findIndex((s) => s.id === prize.id);
+        const targetSliceAngle = 360 - (idx * 60 + 30);
+        this.wheelSpinning = true;
+        this.wheelLastPrize = '';
+        this.wheelAngle += 1440 + ((targetSliceAngle - (this.wheelAngle % 360) + 360) % 360);
+        const disc = this.modalEl.querySelector<HTMLDivElement>('[data-el="wheel-disc"]');
+        if (disc) disc.style.transform = `rotate(${this.wheelAngle}deg)`;
+        window.setTimeout(() => {
+          this.wheelSpinning = false;
+          this.wheelLastPrize = prize.label;
+          if (this.activeModal === 'lucky') this.renderLuckyWheelModal();
+        }, 2250);
+      });
+    });
   }
 
   private renderBakeryModal(): void {
@@ -880,7 +1006,24 @@ export class HudOverlay {
       `;
     }).join('');
 
-    const canAscend = save.dragonsSlain >= 1 || save.level >= 5;
+    const enchHtml = ENCHANT_DEFS.map((en) => {
+      const unlocked = save.unlockedEnchants.includes(en.id);
+      const equipped = save.selectedEnchant === en.id;
+      const canBuy = !unlocked && save.coins >= en.costCoins && save.gems >= en.costGems;
+      const costText = en.costGems > 0 ? `${en.costGems} Gems` : `${en.costCoins} Coins`;
+      return `
+        <div class="bb-item-card ${equipped ? 'equipped' : ''}" style="border-top:5px solid ${en.cssColor};">
+          <strong class="bb-title-font" style="font-size:17px;">${en.name}</strong>
+          <div style="font-size:14px;color:#CBD5F5;">${en.description}</div>
+          <button type="button" class="bb-btn ${equipped ? 'bb-btn-green' : canBuy ? 'bb-btn-orange' : ''}"
+            data-ench="${en.id}" ${!unlocked && !canBuy ? 'disabled' : ''}>
+            ${equipped ? 'Equipped' : unlocked ? 'Equip' : costText}
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    const canAscend = save.dragonsSlain >= 1 || (this.lastSnap?.level ?? save.level) >= 8;
 
     this.modalEl.innerHTML = `
       <div class="bb-modal">
@@ -888,18 +1031,20 @@ export class HudOverlay {
           <div class="bb-modal-title">${ICONS.anvil} FORGE</div>
           <div style="display:flex;align-items:center;gap:10px;">
             <span class="bb-pill bb-currency-pill">${ICONS.coin} ${save.coins}</span>
+            <span class="bb-pill bb-currency-pill">${ICONS.gem} ${save.gems}</span>
             <button type="button" class="bb-close-btn" data-close="1">X</button>
           </div>
         </div>
         <div class="bb-tabs">
           <button type="button" class="bb-tab ${this.forgeTab === 'weapons' ? 'active' : ''}" data-ftab="weapons">BLADES (4)</button>
           <button type="button" class="bb-tab ${this.forgeTab === 'upgrades' ? 'active' : ''}" data-ftab="upgrades">UPGRADES (5)</button>
+          <button type="button" class="bb-tab ${this.forgeTab === 'enchants' ? 'active' : ''}" data-ftab="enchants">ENCHANTS (4)</button>
         </div>
-        <div class="bb-grid-cards">${this.forgeTab === 'weapons' ? weaponsHtml : upgHtml}</div>
+        <div class="bb-grid-cards">${this.forgeTab === 'weapons' ? weaponsHtml : this.forgeTab === 'upgrades' ? upgHtml : enchHtml}</div>
         <div class="bb-setting-row">
           <span>Ascend (+50% Permanent Damage • ${save.ascendCount}x)</span>
           <button type="button" class="bb-btn bb-btn-orange" data-act="ascend" ${canAscend ? '' : 'disabled'}>
-            ${canAscend ? 'Ascend Now!' : 'Slay 1 Dragon'}
+            ${canAscend ? 'Ascend Now!' : 'Slay 1 Dragon / Lv 8'}
           </button>
         </div>
       </div>
@@ -908,7 +1053,27 @@ export class HudOverlay {
     this.modalEl.querySelector('[data-close]')?.addEventListener('click', () => this.closeModal());
     this.modalEl.querySelectorAll<HTMLButtonElement>('[data-ftab]').forEach((b) => {
       b.addEventListener('click', () => {
-        this.forgeTab = b.dataset.ftab as 'weapons' | 'upgrades';
+        this.forgeTab = b.dataset.ftab as 'weapons' | 'upgrades' | 'enchants';
+        this.renderForgeModal();
+      });
+    });
+
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-ench]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const id = b.dataset.ench as (typeof ENCHANT_DEFS)[number]['id'];
+        const en = ENCHANT_DEFS.find((item) => item.id === id);
+        if (!en) return;
+        if (save.unlockedEnchants.includes(id)) {
+          save.selectedEnchant = id;
+        } else if (save.coins >= en.costCoins && save.gems >= en.costGems) {
+          save.coins -= en.costCoins;
+          save.gems -= en.costGems;
+          save.unlockedEnchants.push(id);
+          save.selectedEnchant = id;
+          audioSystem.playLevelUp();
+        }
+        saveSystem.saveNow();
+        this.actions.onAppearanceChanged();
         this.renderForgeModal();
       });
     });
@@ -951,13 +1116,10 @@ export class HudOverlay {
     });
 
     this.modalEl.querySelector('[data-act="ascend"]')?.addEventListener('click', () => {
-      if (!canAscend) return;
-      save.ascendCount += 1;
-      save.forgeLevels = { damage: 0, fireRate: 0, maxHp: 0, coinBonus: 0, speed: 0 };
-      saveSystem.saveNow();
-      audioSystem.playLevelUp();
-      this.actions.onAppearanceChanged();
-      this.renderForgeModal();
+      if (this.actions.onAscendHero()) {
+        this.activeModal = 'none';
+        this.renderModal();
+      }
     });
   }
 

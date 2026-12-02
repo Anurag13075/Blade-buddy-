@@ -60,6 +60,8 @@ async function bootstrap(): Promise<void> {
     onCycloneClick: () => inputManager.queueCyclone(),
     onEatFood: () => game.eatBestFood(),
     onBuyFood: (id) => game.buyAndStoreFood(id),
+    onSpinWheel: (useCoins) => game.spinLuckyWheel(useCoins),
+    onAscendHero: () => game.ascendHero(),
     onAppearanceChanged: () => game.applyEquippedLook(),
     onZoneSwitch: (zoneId) => game.switchZone(zoneId),
   });
@@ -75,6 +77,7 @@ async function bootstrap(): Promise<void> {
     onOpenPerks: () => hud?.openModal('perks'),
     onOpenWardrobe: () => hud?.openModal('wardrobe'),
     onOpenForge: () => hud?.openModal('forge'),
+    onOpenLucky: () => hud?.openModal('lucky'),
     onEatFood: () => game.eatBestFood(),
     onPickPerk: (idx) => game.pickPerk(idx),
     onRerollPerk: () => game.rerollPerks(),
