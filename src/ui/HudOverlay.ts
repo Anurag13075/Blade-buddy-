@@ -2,6 +2,8 @@ import {
   BLADE_WEAPONS,
   CHARACTERS,
   DAILY_REWARD_DAYS,
+  FOODS,
+  FoodTypeId,
   FORGE_UPGRADES,
   getForgeCost,
   PerkDef,
@@ -26,11 +28,13 @@ export interface HudActions {
   onRerollPerk: () => void;
   onDashClick: () => void;
   onSuperClick: () => void;
+  onEatFood: () => void;
+  onBuyFood: (id: FoodTypeId) => boolean;
   onAppearanceChanged: () => void;
   onZoneSwitch: (zoneId: ZoneId) => void;
 }
 
-type ActiveModal = 'none' | 'wardrobe' | 'forge' | 'daily' | 'perks' | 'zones' | 'settings';
+type ActiveModal = 'none' | 'wardrobe' | 'forge' | 'daily' | 'perks' | 'zones' | 'bakery' | 'settings';
 
 export class HudOverlay {
   private root: HTMLElement;
@@ -50,7 +54,13 @@ export class HudOverlay {
   private xpFillEl!: HTMLDivElement;
   private xpNumEl!: HTMLSpanElement;
   private objTextEl!: HTMLSpanElement;
+  private buffPillEl!: HTMLDivElement;
+  private buffTextEl!: HTMLSpanElement;
   private dailyDotEl!: HTMLSpanElement;
+
+  private toastEl!: HTMLDivElement;
+  private toastTitleEl!: HTMLDivElement;
+  private toastBodyEl!: HTMLDivElement;
 
   private bossWrapEl!: HTMLDivElement;
   private bossNameEl!: HTMLSpanElement;
@@ -61,6 +71,7 @@ export class HudOverlay {
   private goalTextEl!: HTMLSpanElement;
   private hpFillEl!: HTMLDivElement;
   private hpNumEl!: HTMLSpanElement;
+  private foodCountEl!: HTMLSpanElement;
 
   private superBtnEl!: HTMLButtonElement;
   private superSweepEl!: HTMLDivElement;
@@ -108,7 +119,7 @@ export class HudOverlay {
     this.overlayEl.className = 'bb-overlay';
 
     this.overlayEl.innerHTML = `
-      <!-- Top-Left: Coins, Gems, Level XP, Defeat Objective -->
+      <!-- Top-Left: Coins, Gems, Level XP, Objective, Food Buff -->
       <div class="bb-top-left bb-interactive">
         <div class="bb-currency-row">
           <div class="bb-pill bb-currency-pill">
@@ -127,17 +138,22 @@ export class HudOverlay {
           <span class="bb-title-font" style="font-size:15px;" data-el="lv-label">Lv. 1</span>
           <div class="bb-bar-row">
             <div class="bb-bar-track"><div class="bb-bar-fill bb-fill-gold" data-el="xp-fill" style="width:0%"></div></div>
-            <span class="bb-bar-num" data-el="xp-num">0 / 50</span>
+            <span class="bb-bar-num" data-el="xp-num">0 / 120</span>
           </div>
         </div>
 
         <button type="button" class="bb-pill bb-obj-pill" data-open="zones" style="color:#fff;">
           <span class="bb-obj-badge">!</span>
-          <span style="font-size:14px;" data-el="obj-text">Defeat 10 Slimes (0/10)</span>
+          <span style="font-size:14px;" data-el="obj-text">Wave 1/2 • Defeat 0/8</span>
         </button>
+
+        <div class="bb-pill bb-buff-pill bb-hidden" data-el="buff-pill">
+          ${ICONS.hourglass}
+          <span class="bb-title-font" style="color:#FFD23F;" data-el="buff-text">0:10 ROAST FEAST</span>
+        </div>
       </div>
 
-      <!-- Top-Center: REWARDS / DAILY & Boss HP -->
+      <!-- Top-Center: REWARDS / DAILY, Toast Banner & Boss HP -->
       <div class="bb-top-center bb-interactive">
         <div class="bb-pill bb-top-nav-pill">
           <button type="button" class="bb-nav-btn" data-open="zones">
@@ -152,11 +168,16 @@ export class HudOverlay {
           </button>
         </div>
 
+        <div class="bb-pill bb-toast bb-hidden" data-el="toast">
+          <div class="bb-title-font" style="font-size:18px;color:#3FE6FF;" data-el="toast-title">CASTLE UNLOCKED!</div>
+          <div style="font-size:14px;color:#FFFFFF;" data-el="toast-body">Enter the gate!</div>
+        </div>
+
         <div class="bb-pill bb-boss-pill bb-hidden" data-el="boss-wrap">
           <div class="bb-bar-row">
-            <span class="bb-title-font" style="color:#FFD23F;" data-el="boss-name">STONE CITADEL GOLEM</span>
+            <span class="bb-title-font" style="color:#FFD23F;" data-el="boss-name">IGNIS THE SKY DRAGON</span>
             <div class="bb-bar-track"><div class="bb-bar-fill bb-fill-red" data-el="boss-fill"></div></div>
-            <span class="bb-bar-num" data-el="boss-num">950</span>
+            <span class="bb-bar-num" data-el="boss-num">1350</span>
           </div>
         </div>
       </div>
@@ -176,7 +197,7 @@ export class HudOverlay {
         </div>
       </div>
 
-      <!-- Right Column: Perks [P], Wardrobe [B], Forge [F] -->
+      <!-- Right Column: Perks [P], Wardrobe [B], Forge [F], Bakery -->
       <div class="bb-right-dock bb-interactive">
         <button type="button" class="bb-dock-btn" data-open="perks">
           <span class="bb-key-badge">P</span>
@@ -193,28 +214,38 @@ export class HudOverlay {
           ${ICONS.anvil}
           <span>Forge</span>
         </button>
+        <button type="button" class="bb-dock-btn" data-open="bakery">
+          <span class="bb-key-badge">H</span>
+          ${ICONS.apple}
+          <span>Bakery</span>
+        </button>
       </div>
 
-      <!-- Bottom-Left: Sidekick Badge + Chunky HP Pill -->
+      <!-- Bottom-Left: Portrait + HP Pill + Quick-Eat Food Pill -->
       <div class="bb-bottom-left bb-interactive">
-        <button type="button" class="bb-pill bb-pet-badge" data-open="wardrobe" title="Sidekick & Hero">
+        <button type="button" class="bb-pill bb-pet-badge" data-open="wardrobe" title="Change Hero & Sidekick">
           ${ICONS.pet}
         </button>
         <div class="bb-pill bb-hp-pill">
           ${ICONS.heart}
           <div class="bb-bar-track"><div class="bb-bar-fill bb-fill-pink" data-el="hp-fill" style="width:100%"></div></div>
-          <span class="bb-bar-num" data-el="hp-num">110 / 110</span>
+          <span class="bb-bar-num" data-el="hp-num">120 / 120</span>
         </div>
+        <button type="button" class="bb-pill bb-food-btn" data-el="eat-btn" title="Eat Food [H] for HP & Buff">
+          ${ICONS.apple}
+          <span data-el="food-count">3</span>
+          <span style="font-size:13px;color:#FFD23F;">[H]</span>
+        </button>
       </div>
 
       <!-- Bottom-Center: Controls Hint Pill -->
       <div style="grid-column:2;grid-row:3;justify-self:center;align-self:end;pointer-events:none;">
         <div class="bb-pill" data-el="hint-pill" style="padding:6px 14px;font-size:14px;color:#FFD23F;">
-          WASD / Arrows or Hold Click to Move • SPACE Dash • E Super
+          WASD / Hold Click to Move • SPACE Dash • E Super • H Eat Food
         </div>
       </div>
 
-      <!-- Bottom-Right: Super [E] & Dash [SPACE] Circular Abilities -->
+      <!-- Bottom-Right: Super [E] & Dash [SPACE] -->
       <div class="bb-bottom-right bb-interactive">
         <button type="button" class="bb-ability-circle super ready" data-el="super-btn" title="Super Throw (E)">
           <div class="bb-cd-sweep" data-el="super-sweep"></div>
@@ -249,7 +280,14 @@ export class HudOverlay {
     this.xpFillEl = q('xp-fill');
     this.xpNumEl = q('xp-num');
     this.objTextEl = q('obj-text');
+    this.buffPillEl = q('buff-pill');
+    this.buffTextEl = q('buff-text');
     this.dailyDotEl = q('daily-dot');
+
+    this.toastEl = q('toast');
+    this.toastTitleEl = q('toast-title');
+    this.toastBodyEl = q('toast-body');
+
     this.bossWrapEl = q('boss-wrap');
     this.bossNameEl = q('boss-name');
     this.bossFillEl = q('boss-fill');
@@ -258,6 +296,7 @@ export class HudOverlay {
     this.goalTextEl = q('goal-text');
     this.hpFillEl = q('hp-fill');
     this.hpNumEl = q('hp-num');
+    this.foodCountEl = q('food-count');
 
     this.superBtnEl = q('super-btn');
     this.superSweepEl = q('super-sweep');
@@ -267,15 +306,19 @@ export class HudOverlay {
     this.dashTimerEl = q('dash-timer');
 
     const hintPill = q<HTMLDivElement>('hint-pill');
-    window.setTimeout(() => hintPill.classList.add('bb-hidden'), 9000);
+    window.setTimeout(() => hintPill.classList.add('bb-hidden'), 10000);
 
     this.overlayEl.querySelectorAll<HTMLElement>('[data-open]').forEach((btn) => {
       btn.addEventListener('click', () => {
         audioSystem.unlock();
         audioSystem.playUiClick();
-        const target = btn.dataset.open as ActiveModal;
-        this.openModal(target);
+        this.openModal(btn.dataset.open as ActiveModal);
       });
+    });
+
+    q<HTMLButtonElement>('eat-btn').addEventListener('click', () => {
+      audioSystem.unlock();
+      this.actions.onEatFood();
     });
 
     this.superBtnEl.addEventListener('click', () => {
@@ -361,13 +404,31 @@ export class HudOverlay {
     this.xpFillEl.style.width = `${xpPct.toFixed(1)}%`;
     this.xpNumEl.textContent = `${Math.floor(snap.xp)} / ${snap.xpToNext}`;
 
-    this.objTextEl.textContent = snap.bossActive
-      ? `Defeat ${snap.bossName}!`
-      : `Wave ${snap.waveNumber}/${snap.wavesTotal} • ${snap.waveKills}/${snap.waveGoal}`;
-
+    this.objTextEl.textContent = snap.objectiveText;
     this.dailyDotEl.classList.toggle('bb-hidden', !saveSystem.canClaimDaily());
-    this.zoneLabelEl.textContent = `${snap.zone.worldCode}`;
-    this.goalTextEl.textContent = snap.bossActive ? 'Boss Battle!' : 'Reach the castle!';
+    this.zoneLabelEl.textContent = snap.area === 'castle' ? 'Castle Hall' : snap.zone.worldCode;
+    this.goalTextEl.textContent =
+      snap.questStage === 'dragon_boss'
+        ? 'Slay the Dragon!'
+        : snap.questStage === 'enter_castle'
+          ? 'Enter Castle Gate!'
+          : 'Reach the castle!';
+
+    if (snap.foodBuffRemaining > 0) {
+      this.buffPillEl.classList.remove('bb-hidden');
+      const sec = Math.ceil(snap.foodBuffRemaining);
+      this.buffTextEl.textContent = `0:${String(sec).padStart(2, '0')} ${snap.foodBuffName.toUpperCase()}`;
+    } else {
+      this.buffPillEl.classList.add('bb-hidden');
+    }
+
+    if (snap.toastTitle) {
+      this.toastEl.classList.remove('bb-hidden');
+      this.toastTitleEl.textContent = snap.toastTitle;
+      this.toastBodyEl.textContent = snap.toastBody;
+    } else {
+      this.toastEl.classList.add('bb-hidden');
+    }
 
     if (snap.bossActive) {
       this.bossWrapEl.classList.remove('bb-hidden');
@@ -382,25 +443,12 @@ export class HudOverlay {
     this.hpFillEl.style.width = `${hpPct.toFixed(1)}%`;
     this.hpNumEl.textContent = `${snap.hp} / ${snap.maxHp}`;
 
-    // Super & Dash circular cooldown sweeps
-    this.updateAbilityCircle(
-      this.superBtnEl,
-      this.superSweepEl,
-      this.superTimerEl,
-      snap.superCdRemaining,
-      snap.superCdMax,
-      'E'
-    );
-    this.updateAbilityCircle(
-      this.dashBtnEl,
-      this.dashSweepEl,
-      this.dashTimerEl,
-      snap.dashCdRemaining,
-      snap.dashCdMax,
-      'SPACE'
-    );
+    const totalFood = (snap.foodBag.apple ?? 0) + (snap.foodBag.drumstick ?? 0) + (snap.foodBag.pie ?? 0);
+    this.foodCountEl.textContent = `${totalFood}`;
 
-    // Project floating enemy HP bars & damage numbers
+    this.updateAbilityCircle(this.superBtnEl, this.superSweepEl, this.superTimerEl, snap.superCdRemaining, snap.superCdMax, 'E');
+    this.updateAbilityCircle(this.dashBtnEl, this.dashSweepEl, this.dashTimerEl, snap.dashCdRemaining, snap.dashCdMax, 'SPACE');
+
     for (let i = 0; i < snap.enemyHpBars.length; i++) {
       const v = snap.enemyHpBars[i]!;
       const el = this.hpBarEls[i]!;
@@ -503,7 +551,63 @@ export class HudOverlay {
     else if (this.activeModal === 'daily') this.renderDailyModal();
     else if (this.activeModal === 'perks') this.renderPerksModal(snap);
     else if (this.activeModal === 'zones') this.renderZonesModal(snap);
+    else if (this.activeModal === 'bakery') this.renderBakeryModal();
     else this.renderSettingsModal(snap);
+  }
+
+  private renderBakeryModal(): void {
+    const save = saveSystem.get();
+    const cards = (['apple', 'drumstick', 'pie'] as FoodTypeId[])
+      .map((id) => {
+        const f = FOODS[id];
+        const owned = save.foodBag[id] ?? 0;
+        const canBuy = save.coins >= f.costCoins;
+        return `
+          <div class="bb-item-card" style="border-top:5px solid ${f.cssColor};">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong class="bb-title-font" style="font-size:18px;">${f.name}</strong>
+              <span style="color:#FFD23F;">x${owned}</span>
+            </div>
+            <div style="font-size:14px;color:#CBD5F5;">
+              Heals +${f.healHp} HP ${f.buffDurationSec > 0 ? `• +${Math.round(f.buffDamageBonus * 100)}% Power (${f.buffDurationSec}s)` : ''}
+            </div>
+            <button type="button" class="bb-btn ${canBuy ? 'bb-btn-green' : ''}" data-buy-food="${id}" ${canBuy ? '' : 'disabled'}>
+              Buy • ${f.costCoins} Coins
+            </button>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.modalEl.innerHTML = `
+      <div class="bb-modal">
+        <div class="bb-modal-header">
+          <div class="bb-modal-title">${ICONS.apple} ROYAL BAKERY</div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span class="bb-pill bb-currency-pill">${ICONS.coin} ${save.coins}</span>
+            <button type="button" class="bb-close-btn" data-close="1">X</button>
+          </div>
+        </div>
+        <div style="font-size:14px;color:#CBD5F5;">Stock up on Food! Press <strong>[H]</strong> anytime in battle to eat &amp; heal!</div>
+        <div class="bb-grid-cards">${cards}</div>
+        <div class="bb-btn-row">
+          <button type="button" class="bb-btn bb-btn-orange" data-act="eat-now">Eat Best Food Now!</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-close]')?.addEventListener('click', () => this.closeModal());
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-buy-food]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (this.actions.onBuyFood(b.dataset.buyFood as FoodTypeId)) {
+          this.renderBakeryModal();
+        }
+      });
+    });
+    this.modalEl.querySelector('[data-act="eat-now"]')?.addEventListener('click', () => {
+      this.actions.onEatFood();
+      this.closeModal();
+    });
   }
 
   private renderLevelUpModal(snap: HudSnapshot): void {
@@ -564,16 +668,13 @@ export class HudOverlay {
       const unlocked = save.unlockedCharacters.includes(c.id);
       const equipped = save.selectedCharacter === c.id;
       const canBuy = !unlocked && save.coins >= c.costCoins && save.gems >= c.costGems;
-      const costText =
-        c.costGems > 0 ? `${c.costGems} Gems` : `${c.costCoins} Coins`;
+      const costText = c.costGems > 0 ? `${c.costGems} Gems` : `${c.costCoins} Coins`;
       const hex = '#' + c.shirtColor.toString(16).padStart(6, '0');
       const capeHex = '#' + c.capeColor.toString(16).padStart(6, '0');
 
       return `
         <div class="bb-item-card ${equipped ? 'equipped' : ''}">
-          <div class="bb-char-avatar" style="background:${hex};border-bottom:6px solid ${capeHex};">
-            ${c.name}
-          </div>
+          <div class="bb-char-avatar" style="background:${hex};border-bottom:6px solid ${capeHex};">${c.name}</div>
           <div style="font-size:14px;color:#CBD5F5;">${c.perkLabel}</div>
           <button type="button" class="bb-btn ${equipped ? 'bb-btn-green' : canBuy ? 'bb-btn-orange' : ''}"
             data-char="${c.id}" ${!unlocked && !canBuy ? 'disabled' : ''}>
@@ -707,7 +808,7 @@ export class HudOverlay {
       `;
     }).join('');
 
-    const canAscend = save.level >= 5;
+    const canAscend = save.dragonsSlain >= 1 || save.level >= 5;
 
     this.modalEl.innerHTML = `
       <div class="bb-modal">
@@ -724,9 +825,9 @@ export class HudOverlay {
         </div>
         <div class="bb-grid-cards">${this.forgeTab === 'weapons' ? weaponsHtml : upgHtml}</div>
         <div class="bb-setting-row">
-          <span>Ascend (+50% Permanent Damage • Current: ${save.ascendCount}x)</span>
+          <span>Ascend (+50% Permanent Damage • ${save.ascendCount}x)</span>
           <button type="button" class="bb-btn bb-btn-orange" data-act="ascend" ${canAscend ? '' : 'disabled'}>
-            ${canAscend ? 'Ascend Now!' : 'Reach Lv. 5'}
+            ${canAscend ? 'Ascend Now!' : 'Slay 1 Dragon'}
           </button>
         </div>
       </div>
@@ -778,7 +879,7 @@ export class HudOverlay {
     });
 
     this.modalEl.querySelector('[data-act="ascend"]')?.addEventListener('click', () => {
-      if (save.level < 5) return;
+      if (!canAscend) return;
       save.ascendCount += 1;
       save.forgeLevels = { damage: 0, fireRate: 0, maxHp: 0, coinBonus: 0, speed: 0 };
       saveSystem.saveNow();
@@ -835,7 +936,7 @@ export class HudOverlay {
   private renderPerksModal(snap: HudSnapshot): void {
     const list =
       snap.activePerks.length === 0
-        ? `<div class="bb-setting-row"><span>Level up during a run to draft Perks!</span></div>`
+        ? `<div class="bb-setting-row"><span>Defeat monsters to level up &amp; pick Perks!</span></div>`
         : `<div class="bb-grid-cards">${snap.activePerks
             .map(
               (p) => `
@@ -866,15 +967,15 @@ export class HudOverlay {
     const save = saveSystem.get();
 
     const zonesHtml = ZONES.map((z) => {
-      const unlocked = snap.level >= z.unlockLevel;
+      const unlocked = save.unlockedZones.includes(z.id) || save.level >= z.unlockLevel;
       const active = snap.zone.id === z.id;
       return `
         <div class="bb-item-card ${active ? 'equipped' : ''}" style="border-top:6px solid ${z.groundColor};">
           <div class="bb-title-font" style="font-size:19px;">${z.name}</div>
-          <div style="font-size:14px;color:#CBD5F5;">${z.worldCode} • Boss: ${z.bossName}</div>
+          <div style="font-size:14px;color:#CBD5F5;">${z.worldCode} • Dragon: ${z.dragonName}</div>
           <button type="button" class="bb-btn ${active ? 'bb-btn-green' : ''}"
             data-zone="${z.id}" ${unlocked ? '' : 'disabled'}>
-            ${active ? 'Current Zone' : unlocked ? 'Travel Here' : `Unlock Lv.${z.unlockLevel}`}
+            ${active ? 'Current Realm' : unlocked ? 'Travel Here' : `Slay Previous Dragon`}
           </button>
         </div>
       `;
@@ -894,11 +995,11 @@ export class HudOverlay {
     this.modalEl.innerHTML = `
       <div class="bb-modal">
         <div class="bb-modal-header">
-          <div class="bb-modal-title">${ICONS.pin} WORLD MAP &amp; RANKS</div>
+          <div class="bb-modal-title">${ICONS.pin} REALMS &amp; RANKS</div>
           <button type="button" class="bb-close-btn" data-close="1">X</button>
         </div>
         <div class="bb-tabs">
-          <button type="button" class="bb-tab ${this.rewardsTab === 'zones' ? 'active' : ''}" data-rtab="zones">ADVENTURE ZONES</button>
+          <button type="button" class="bb-tab ${this.rewardsTab === 'zones' ? 'active' : ''}" data-rtab="zones">ADVENTURE REALMS</button>
           <button type="button" class="bb-tab ${this.rewardsTab === 'leaderboard' ? 'active' : ''}" data-rtab="leaderboard">LEADERBOARD</button>
         </div>
         ${this.rewardsTab === 'zones' ? `<div class="bb-grid-cards">${zonesHtml}</div>` : lbHtml}
@@ -995,11 +1096,14 @@ export class HudOverlay {
     const secs = Math.floor(snap.elapsedSec);
     const timeStr = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
 
+    const nextZone: ZoneId | null =
+      snap.zone.id === 'meadow' ? 'sugar' : snap.zone.id === 'sugar' ? 'lava' : null;
+
     this.modalEl.innerHTML = `
-      <div class="bb-modal" style="width:min(540px,94vw);">
+      <div class="bb-modal" style="width:min(560px,94vw);">
         <div class="bb-modal-header" style="justify-content:center;">
           <div class="bb-title-font" style="font-size:34px;color:${isWin ? '#FFD23F' : '#FF4D8D'};text-shadow:0 4px 0 #0B0F26;">
-            ${isWin ? 'RUN COMPLETE!' : 'KNOCKED OUT!'}
+            ${isWin ? 'DRAGON SLAIN — REALM COMPLETE!' : 'KNOCKED OUT!'}
           </div>
         </div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center;">
@@ -1009,24 +1113,31 @@ export class HudOverlay {
             <span style="font-size:14px;">Coins</span>
           </div>
           <div class="bb-item-card">
-            ${ICONS.star}
-            <strong class="bb-title-font" style="font-size:22px;color:#8B5CF6;">${snap.kills}</strong>
-            <span style="font-size:14px;">Defeated</span>
+            ${ICONS.gem}
+            <strong class="bb-title-font" style="font-size:22px;color:#3FE6FF;">${save.gems}</strong>
+            <span style="font-size:14px;">Gems</span>
           </div>
           <div class="bb-item-card">
             ${ICONS.chest}
-            <strong class="bb-title-font" style="font-size:22px;color:#3FE6FF;">${timeStr}</strong>
+            <strong class="bb-title-font" style="font-size:22px;color:#3DDC5A;">${timeStr}</strong>
             <span style="font-size:14px;">Time</span>
           </div>
         </div>
         <div class="bb-btn-row">
+          ${isWin && nextZone ? `<button type="button" class="bb-btn bb-btn-green" data-act="next-realm">NEXT REALM!</button>` : ''}
           <button type="button" class="bb-btn bb-btn-orange" data-act="retry">RETRY</button>
           <button type="button" class="bb-btn" data-act="wardrobe">Wardrobe</button>
-          <button type="button" class="bb-btn bb-btn-green" data-act="forge">Forge</button>
+          <button type="button" class="bb-btn" data-act="forge">Forge</button>
         </div>
       </div>
     `;
 
+    this.modalEl.querySelector('[data-act="next-realm"]')?.addEventListener('click', () => {
+      if (!nextZone) return;
+      audioSystem.playUiClick();
+      this.activeModal = 'none';
+      this.actions.onZoneSwitch(nextZone);
+    });
     this.modalEl.querySelector('[data-act="retry"]')?.addEventListener('click', () => {
       audioSystem.playUiClick();
       this.activeModal = 'none';

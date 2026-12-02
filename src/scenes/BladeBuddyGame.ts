@@ -4,6 +4,8 @@ import {
   CHARACTERS,
   ENEMY_STATS,
   EnemyTypeId,
+  FOODS,
+  FoodTypeId,
   PERKS,
   PerkDef,
   SIDEKICKS,
@@ -13,6 +15,7 @@ import {
   ZoneId,
 } from '../config/gameConfig';
 import { TOKENS } from '../config/tokens';
+import { DragonBossRig } from '../entities/DragonBoss';
 import { HeroRig } from '../entities/HeroRig';
 import { crazyGames } from '../sdk/crazyGames';
 import { audioSystem } from '../systems/audio';
@@ -26,6 +29,7 @@ import {
 import { WorldBuilder } from '../world/WorldBuilder';
 
 export type RunState = 'playing' | 'levelup' | 'paused' | 'victory' | 'gameover';
+export type QuestStage = 'meadow_waves' | 'gatekeeper' | 'enter_castle' | 'dragon_boss';
 
 export interface FloatingDamageView {
   active: boolean;
@@ -47,19 +51,22 @@ export interface EnemyHpBarView {
 
 export interface HudSnapshot {
   state: RunState;
+  area: 'exterior' | 'castle';
+  questStage: QuestStage;
+  objectiveText: string;
+  toastTitle: string;
+  toastBody: string;
   hp: number;
   maxHp: number;
   xp: number;
   xpToNext: number;
   level: number;
   coins: number;
-  coinsPerSec: number;
   gems: number;
-  speedStat: number;
-  momentumRatio: number;
+  foodBag: Record<FoodTypeId, number>;
+  foodBuffRemaining: number;
+  foodBuffName: string;
   kills: number;
-  waveKills: number;
-  waveGoal: number;
   waveNumber: number;
   wavesTotal: number;
   zone: ZoneDef;
@@ -119,11 +126,21 @@ interface BladeProjSlot {
   isCrit: boolean;
   pierceLeft: number;
   bouncesLeft: number;
-  boomerangTimer: number;
   returning: boolean;
   scale: number;
   life: number;
   hitIds: Set<number>;
+}
+
+interface EnemyProjSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  damage: number;
+  life: number;
 }
 
 interface CoinSlot {
@@ -138,6 +155,19 @@ interface CoinSlot {
   vz: number;
   value: number;
   magnetized: boolean;
+  spin: number;
+  life: number;
+}
+
+interface FoodDropSlot {
+  active: boolean;
+  kind: FoodTypeId;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
   spin: number;
   life: number;
 }
@@ -202,6 +232,7 @@ export class BladeBuddyGame {
   private camera: THREE.PerspectiveCamera;
   private world = new WorldBuilder();
   private hero: HeroRig;
+  private dragonRig = new DragonBossRig();
 
   // Instanced pools
   private enemyMesh!: THREE.InstancedMesh;
@@ -210,14 +241,18 @@ export class BladeBuddyGame {
   private bladeMesh!: THREE.InstancedMesh;
   private bladeOutlineMesh!: THREE.InstancedMesh;
   private bladeTrailMesh!: THREE.InstancedMesh;
+  private fireballMesh!: THREE.InstancedMesh;
   private coinMesh!: THREE.InstancedMesh;
   private coinOutlineMesh!: THREE.InstancedMesh;
   private coinRingMesh!: THREE.InstancedMesh;
+  private foodMesh!: THREE.InstancedMesh;
   private particleMesh!: THREE.InstancedMesh;
 
   private enemies: EnemySlot[] = [];
   private projectiles: BladeProjSlot[] = [];
+  private enemyProjs: EnemyProjSlot[] = [];
   private coins: CoinSlot[] = [];
+  private foodDrops: FoodDropSlot[] = [];
   private particles: ParticleSlot[] = [];
   private damagePops: DamagePopSlot[] = [];
   private damageViews: FloatingDamageView[] = [];
@@ -225,7 +260,7 @@ export class BladeBuddyGame {
 
   private nextEnemyId = 1;
 
-  // Pre-allocated scratch objects
+  // Scratch objects
   private dummyMat = new THREE.Matrix4();
   private dummyPos = new THREE.Vector3();
   private dummyQuat = new THREE.Quaternion();
@@ -240,32 +275,53 @@ export class BladeBuddyGame {
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private steerHit = new THREE.Vector3();
 
-  // Simulation state
+  // Run & World state
   private runState: RunState = 'playing';
+  private area: 'exterior' | 'castle' = 'exterior';
+  private questStage: QuestStage = 'meadow_waves';
   private currentZone: ZoneDef = ZONES[0]!;
+
   private heroX = 0;
   private heroZ = 12;
   private prevHeroX = 0;
   private prevHeroZ = 12;
-  private heroYaw = Math.PI; // Facing north toward Castle & slimes!
+  private heroYaw = Math.PI;
   private heroMoveRatio = 0;
   private momentum = 0;
   private momentumGraceTimer = 0;
 
-  private hp = 110;
-  private maxHp = 110;
+  private hp = 120;
+  private maxHp = 120;
   private xp = 0;
-  private xpToNext = 50;
+  private xpToNext = 120;
   private level = 1;
-  private coinsRecent = 0;
-  private coinsPerSec = 0;
-  private coinsRateTimer = 0;
   private kills = 0;
   private waveNumber = 1;
   private waveKills = 0;
-  private waveGoal = 12;
-  private bossSpawned = false;
+  private waveGoal = 8;
   private elapsedSec = 0;
+
+  // Dragon Boss state (inside Castle)
+  private dragonActive = false;
+  private dragonX = 0;
+  private dragonZ = -14;
+  private dragonHp = 1400;
+  private dragonMaxHp = 1400;
+  private dragonFlash = 0;
+  private dragonAttackTimer = 1.6;
+  private dragonFlyAngle = 0;
+  private dragonRoarTimer = 0;
+
+  // Food Buff
+  private foodBuffTimer = 0;
+  private foodBuffName = '';
+  private foodBuffDmg = 0;
+  private foodBuffSpd = 0;
+
+  // Toast
+  private toastTitle = '';
+  private toastBody = '';
+  private toastTimer = 0;
 
   // Abilities & Perks
   private throwCooldown = 0;
@@ -288,7 +344,7 @@ export class BladeBuddyGame {
   private shakeTimer = 0;
   private shakeIntensity = 0;
 
-  private spawnTimer = 0.35;
+  private spawnTimer = 0.5;
   private camYaw = 0;
   private rafId = 0;
   private lastTimeMs = 0;
@@ -327,6 +383,9 @@ export class BladeBuddyGame {
     this.hero = new HeroRig(charDef, skDef);
     this.scene.add(this.hero.root);
 
+    this.dragonRig.root.visible = false;
+    this.scene.add(this.dragonRig.root);
+
     this.initInstancedPools();
     this.initDataPools();
     this.resetRun();
@@ -355,13 +414,14 @@ export class BladeBuddyGame {
   };
 
   private initInstancedPools(): void {
-    // 1. Glossy rounded Slime/Monster dome InstancedMesh
+    // 1. Enemies
     const slimeGeo = new THREE.SphereGeometry(0.95, 16, 12);
     slimeGeo.scale(1.0, 0.82, 1.0);
-    const slimeMat = new THREE.MeshLambertMaterial({
-      map: createSlimeFaceTexture('#FFFFFF', true),
-    });
-    this.enemyMesh = new THREE.InstancedMesh(slimeGeo, slimeMat, SIM_CONFIG.maxEnemies);
+    this.enemyMesh = new THREE.InstancedMesh(
+      slimeGeo,
+      new THREE.MeshLambertMaterial({ map: createSlimeFaceTexture('#FFFFFF', true) }),
+      SIM_CONFIG.maxEnemies
+    );
     this.enemyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.enemyMesh.frustumCulled = false;
 
@@ -377,25 +437,16 @@ export class BladeBuddyGame {
     shadowGeo.rotateX(-Math.PI / 2);
     this.enemyShadowMesh = new THREE.InstancedMesh(
       shadowGeo,
-      new THREE.MeshBasicMaterial({
-        map: createBlobShadowTexture(),
-        transparent: true,
-        depthWrite: false,
-      }),
+      new THREE.MeshBasicMaterial({ map: createBlobShadowTexture(), transparent: true, depthWrite: false }),
       SIM_CONFIG.maxEnemies
     );
     this.enemyShadowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.enemyShadowMesh.frustumCulled = false;
-
     this.scene.add(this.enemyShadowMesh, this.enemyMesh, this.enemyOutlineMesh);
 
-    // 2. Spinning 4-blade Shurikens + outline + cyan ribbon trail
+    // 2. Player Shuriken Blades
     const shurikenGeo = createShurikenGeometry();
-    this.bladeMesh = new THREE.InstancedMesh(
-      shurikenGeo,
-      new THREE.MeshLambertMaterial({ color: 0xffffff }),
-      SIM_CONFIG.maxProjectiles
-    );
+    this.bladeMesh = new THREE.InstancedMesh(shurikenGeo, new THREE.MeshLambertMaterial({ color: 0xffffff }), SIM_CONFIG.maxProjectiles);
     this.bladeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.bladeMesh.frustumCulled = false;
 
@@ -411,27 +462,28 @@ export class BladeBuddyGame {
     trailGeo.rotateX(-Math.PI / 2);
     this.bladeTrailMesh = new THREE.InstancedMesh(
       trailGeo,
-      new THREE.MeshBasicMaterial({
-        color: TOKENS.hex.cyan,
-        transparent: true,
-        opacity: 0.48,
-        depthWrite: false,
-      }),
+      new THREE.MeshBasicMaterial({ color: TOKENS.hex.cyan, transparent: true, opacity: 0.48, depthWrite: false }),
       SIM_CONFIG.maxProjectiles
     );
     this.bladeTrailMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.bladeTrailMesh.frustumCulled = false;
-
     this.scene.add(this.bladeTrailMesh, this.bladeMesh, this.bladeOutlineMesh);
 
-    // 3. Coins + outline + glow ring
+    // 3. Dragon Fireballs
+    const fireGeo = new THREE.SphereGeometry(0.55, 10, 8);
+    this.fireballMesh = new THREE.InstancedMesh(
+      fireGeo,
+      new THREE.MeshBasicMaterial({ color: TOKENS.hex.primaryOrange }),
+      SIM_CONFIG.maxEnemyProjectiles
+    );
+    this.fireballMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.fireballMesh.frustumCulled = false;
+    this.scene.add(this.fireballMesh);
+
+    // 4. Coins
     const coinGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.18, 14);
     coinGeo.rotateX(Math.PI / 2);
-    this.coinMesh = new THREE.InstancedMesh(
-      coinGeo,
-      new THREE.MeshLambertMaterial({ color: TOKENS.hex.rewardGold }),
-      SIM_CONFIG.maxCoins
-    );
+    this.coinMesh = new THREE.InstancedMesh(coinGeo, new THREE.MeshLambertMaterial({ color: TOKENS.hex.rewardGold }), SIM_CONFIG.maxCoins);
     this.coinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.coinMesh.frustumCulled = false;
 
@@ -447,26 +499,23 @@ export class BladeBuddyGame {
     ringGeo.rotateX(-Math.PI / 2);
     this.coinRingMesh = new THREE.InstancedMesh(
       ringGeo,
-      new THREE.MeshBasicMaterial({
-        color: TOKENS.hex.rewardGold,
-        transparent: true,
-        opacity: 0.55,
-        depthWrite: false,
-      }),
+      new THREE.MeshBasicMaterial({ color: TOKENS.hex.rewardGold, transparent: true, opacity: 0.55, depthWrite: false }),
       SIM_CONFIG.maxCoins
     );
     this.coinRingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.coinRingMesh.frustumCulled = false;
-
     this.scene.add(this.coinRingMesh, this.coinMesh, this.coinOutlineMesh);
 
-    // 4. Particles
+    // 5. Food Drops (glossy rounded apples/drumsticks/pies)
+    const foodGeo = new THREE.DodecahedronGeometry(0.55, 0);
+    this.foodMesh = new THREE.InstancedMesh(foodGeo, new THREE.MeshLambertMaterial({ color: 0xffffff }), 32);
+    this.foodMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.foodMesh.frustumCulled = false;
+    this.scene.add(this.foodMesh);
+
+    // 6. Particles
     const partGeo = new THREE.BoxGeometry(0.36, 0.36, 0.36);
-    this.particleMesh = new THREE.InstancedMesh(
-      partGeo,
-      new THREE.MeshBasicMaterial({ color: 0xffffff }),
-      SIM_CONFIG.maxParticles
-    );
+    this.particleMesh = new THREE.InstancedMesh(partGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), SIM_CONFIG.maxParticles);
     this.particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.particleMesh.frustumCulled = false;
     this.scene.add(this.particleMesh);
@@ -475,115 +524,81 @@ export class BladeBuddyGame {
   private initDataPools(): void {
     for (let i = 0; i < SIM_CONFIG.maxEnemies; i++) {
       this.enemies.push({
-        active: false,
-        id: 0,
-        kind: 'gloop',
-        x: 0,
-        z: 0,
-        prevX: 0,
-        prevZ: 0,
-        hp: 0,
-        maxHp: 1,
-        speed: 3,
-        radius: 0.9,
-        damage: 10,
-        facingYaw: 0,
-        wobblePhase: i * 0.65,
-        flashTimer: 0,
-        squashTimer: 0,
-        contactCooldown: 0,
-        chillTimer: 0,
-        dashTimer: 2,
-        dashDirX: 0,
-        dashDirZ: 0,
-        dashingLeft: 0,
+        active: false, id: 0, kind: 'gloop', x: 0, z: 0, prevX: 0, prevZ: 0, hp: 0, maxHp: 1,
+        speed: 3, radius: 0.9, damage: 10, facingYaw: 0, wobblePhase: i * 0.65,
+        flashTimer: 0, squashTimer: 0, contactCooldown: 0, chillTimer: 0, dashTimer: 2, dashDirX: 0, dashDirZ: 0, dashingLeft: 0,
       });
-      this.enemyHpViews.push({
-        active: false,
-        screenX: 0,
-        screenY: 0,
-        pct: 1,
-        isBoss: false,
-      });
+      this.enemyHpViews.push({ active: false, screenX: 0, screenY: 0, pct: 1, isBoss: false });
     }
-
     for (let i = 0; i < SIM_CONFIG.maxProjectiles; i++) {
       this.projectiles.push({
-        active: false,
-        x: 0,
-        y: 1.15,
-        z: 0,
-        prevX: 0,
-        prevZ: 0,
-        vx: 0,
-        vz: 0,
-        spin: 0,
-        damage: 20,
-        isCrit: false,
-        pierceLeft: 0,
-        bouncesLeft: 0,
-        boomerangTimer: 0,
-        returning: false,
-        scale: 1,
-        life: 0,
-        hitIds: new Set<number>(),
+        active: false, x: 0, y: 1.15, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, spin: 0,
+        damage: 20, isCrit: false, pierceLeft: 0, bouncesLeft: 0, returning: false, scale: 1, life: 0, hitIds: new Set<number>(),
       });
     }
-
+    for (let i = 0; i < SIM_CONFIG.maxEnemyProjectiles; i++) {
+      this.enemyProjs.push({ active: false, x: 0, y: 1.4, z: 0, vx: 0, vz: 0, damage: 14, life: 0 });
+    }
     for (let i = 0; i < SIM_CONFIG.maxCoins; i++) {
-      this.coins.push({
-        active: false,
-        x: 0,
-        y: 0.5,
-        z: 0,
-        prevX: 0,
-        prevZ: 0,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        value: 10,
-        magnetized: false,
-        spin: 0,
-        life: 0,
-      });
+      this.coins.push({ active: false, x: 0, y: 0.5, z: 0, prevX: 0, prevZ: 0, vx: 0, vy: 0, vz: 0, value: 10, magnetized: false, spin: 0, life: 0 });
     }
-
+    for (let i = 0; i < 32; i++) {
+      this.foodDrops.push({ active: false, kind: 'apple', x: 0, y: 0.6, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, life: 0 });
+    }
     for (let i = 0; i < SIM_CONFIG.maxParticles; i++) {
-      this.particles.push({
-        active: false,
-        x: 0,
-        y: 0,
-        z: 0,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        life: 0,
-        maxLife: 0.4,
-        scale: 1,
-        colorHex: TOKENS.hex.rewardGold,
-      });
+      this.particles.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.4, scale: 1, colorHex: TOKENS.hex.rewardGold });
     }
-
     for (let i = 0; i < SIM_CONFIG.maxDamageNumbers; i++) {
-      this.damagePops.push({
-        active: false,
-        x: 0,
-        y: 0,
-        z: 0,
-        text: '',
-        isCrit: false,
-        life: 0,
-        maxLife: 0.6,
-      });
-      this.damageViews.push({
-        active: false,
-        screenX: 0,
-        screenY: 0,
-        text: '',
-        isCrit: false,
-        alpha: 0,
-        scale: 1,
-      });
+      this.damagePops.push({ active: false, x: 0, y: 0, z: 0, text: '', isCrit: false, life: 0, maxLife: 0.6 });
+      this.damageViews.push({ active: false, screenX: 0, screenY: 0, text: '', isCrit: false, alpha: 0, scale: 1 });
+    }
+  }
+
+  public showToast(title: string, body: string): void {
+    this.toastTitle = title;
+    this.toastBody = body;
+    this.toastTimer = 3.5;
+  }
+
+  public eatBestFood(): boolean {
+    const save = saveSystem.get();
+    const order: FoodTypeId[] = ['pie', 'drumstick', 'apple'];
+    for (const id of order) {
+      if ((save.foodBag[id] ?? 0) > 0) {
+        save.foodBag[id] -= 1;
+        this.applyFoodEffect(id);
+        saveSystem.saveNow();
+        this.emitHud();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public buyAndStoreFood(id: FoodTypeId): boolean {
+    const save = saveSystem.get();
+    const def = FOODS[id];
+    if (save.coins < def.costCoins) return false;
+    save.coins -= def.costCoins;
+    save.foodBag[id] = (save.foodBag[id] ?? 0) + 1;
+    audioSystem.playCoinDing();
+    saveSystem.saveNow();
+    return true;
+  }
+
+  private applyFoodEffect(id: FoodTypeId): void {
+    const def = FOODS[id];
+    this.hp = Math.min(this.maxHp, this.hp + def.healHp);
+    this.happyTimer = 1.0;
+    audioSystem.playEatFood();
+    this.spawnDamagePop(this.heroX, 2.8, this.heroZ, `+${def.healHp} HP!`, true);
+    this.spawnPopParticles(this.heroX, 1.4, this.heroZ, def.colorHex, 14);
+    if (def.buffDurationSec > 0) {
+      this.foodBuffTimer = def.buffDurationSec;
+      this.foodBuffName = def.name;
+      this.foodBuffDmg = def.buffDamageBonus;
+      this.foodBuffSpd = def.buffSpeedBonus;
+      this.showToast(`YUM! ${def.name}`, `+${def.healHp} HP & +${Math.round(def.buffDamageBonus * 100)}% Power!`);
     }
   }
 
@@ -621,11 +636,17 @@ export class BladeBuddyGame {
   }
 
   public resetRun(): void {
+    this.area = 'exterior';
+    this.questStage = 'meadow_waves';
+    this.world.setArea('exterior');
+    this.world.setGateOpen(false);
+    this.world.resetProps();
+
     this.heroX = 0;
-    this.heroZ = 10;
+    this.heroZ = 12;
     this.prevHeroX = 0;
-    this.prevHeroZ = 10;
-    this.heroYaw = Math.PI; // Facing north toward Castle
+    this.prevHeroZ = 12;
+    this.heroYaw = Math.PI;
     this.camYaw = 0;
     this.heroMoveRatio = 0;
     this.momentum = 0;
@@ -643,15 +664,17 @@ export class BladeBuddyGame {
     this.xp = 0;
     this.level = 1;
     this.xpToNext = 120;
-    this.coinsRecent = 0;
-    this.coinsPerSec = 0;
-    this.coinsRateTimer = 0;
     this.kills = 0;
     this.waveNumber = 1;
     this.waveKills = 0;
-    this.waveGoal = 12;
-    this.bossSpawned = false;
+    this.waveGoal = 8;
     this.elapsedSec = 0;
+
+    this.dragonActive = false;
+    this.dragonRig.root.visible = false;
+    this.foodBuffTimer = 0;
+    this.foodBuffDmg = 0;
+    this.foodBuffSpd = 0;
 
     this.throwCooldown = 0.25;
     this.throwAnimTimer = 0;
@@ -666,19 +689,74 @@ export class BladeBuddyGame {
 
     for (const e of this.enemies) e.active = false;
     for (const p of this.projectiles) p.active = false;
+    for (const ep of this.enemyProjs) ep.active = false;
     for (const c of this.coins) c.active = false;
+    for (const f of this.foodDrops) f.active = false;
     for (const pt of this.particles) pt.active = false;
     for (const dp of this.damagePops) dp.active = false;
 
     this.applyEquippedLook();
 
-    // Populate meadow ahead of Safe Plaza (z = -6..-20) so player runs forward into combat!
+    // Populate Meadow ahead of Safe Plaza
     for (let i = 0; i < 8; i++) {
-      this.spawnEnemy('gloop', (i - 3.5) * 4.2, -7 - (i % 3) * 4.2);
+      this.spawnEnemy(i % 4 === 0 ? 'drake' : 'gloop', (i - 3.5) * 4.2, -7 - (i % 3) * 4.2);
     }
 
+    this.showToast(`${this.currentZone.name.toUpperCase()}`, 'Clear the Meadow to unlock the Castle Gate!');
     this.runState = 'playing';
     crazyGames.gameplayStart();
+    this.syncCameraImmediate();
+    this.emitHud();
+  }
+
+  private enterCastleInterior(): void {
+    this.area = 'castle';
+    this.questStage = 'dragon_boss';
+    this.world.setArea('castle');
+    audioSystem.playPortalWhoosh();
+
+    for (const e of this.enemies) e.active = false;
+    for (const p of this.projectiles) p.active = false;
+    for (const ep of this.enemyProjs) ep.active = false;
+    for (const c of this.coins) c.active = false;
+
+    this.heroX = 0;
+    this.heroZ = 15;
+    this.prevHeroX = 0;
+    this.prevHeroZ = 15;
+    this.heroYaw = Math.PI;
+    this.syncCameraImmediate();
+
+    // Awaken the 3D Dragon Boss!
+    const zScale = this.currentZone.id === 'lava' ? 1.8 : this.currentZone.id === 'sugar' ? 1.35 : 1.0;
+    this.dragonActive = true;
+    this.dragonX = 0;
+    this.dragonZ = -12;
+    this.dragonMaxHp = Math.round(1350 * zScale);
+    this.dragonHp = this.dragonMaxHp;
+    this.dragonFlash = 0;
+    this.dragonAttackTimer = 1.8;
+    this.dragonRoarTimer = 1.2;
+
+    this.dragonRig.setColors(this.currentZone.dragonColor, this.currentZone.dragonBellyColor);
+    this.dragonRig.root.position.set(this.dragonX, 0, this.dragonZ);
+    this.dragonRig.root.visible = true;
+    audioSystem.playBossRoar();
+
+    this.showToast(this.currentZone.dragonName, 'Slay the Dragon & smash Treasure Chests!');
+    this.emitHud();
+  }
+
+  private exitCastleToMeadow(): void {
+    this.area = 'exterior';
+    this.world.setArea('exterior');
+    audioSystem.playPortalWhoosh();
+    this.dragonRig.root.visible = false;
+    this.dragonActive = false;
+    this.heroX = 0;
+    this.heroZ = -24;
+    this.prevHeroX = 0;
+    this.prevHeroZ = -24;
     this.syncCameraImmediate();
     this.emitHud();
   }
@@ -709,7 +787,7 @@ export class BladeBuddyGame {
 
     if (chosen.id === 'thick_skin') {
       this.refreshDerivedStats();
-      this.hp = Math.min(this.maxHp, this.hp + 35);
+      this.hp = Math.min(this.maxHp, this.hp + 40);
     } else if (chosen.id === 'orbit_blade') {
       this.syncOrbitGuardMeshes();
     }
@@ -729,9 +807,7 @@ export class BladeBuddyGame {
   }
 
   private rollPerks(): void {
-    const eligible = PERKS.filter(
-      (p) => (this.perkStacks.get(p.id) ?? 0) < p.maxStacks
-    );
+    const eligible = PERKS.filter((p) => (this.perkStacks.get(p.id) ?? 0) < p.maxStacks);
     const pool = [...eligible];
     const picked: PerkDef[] = [];
     while (picked.length < 3 && pool.length > 0) {
@@ -742,13 +818,10 @@ export class BladeBuddyGame {
   }
 
   private syncOrbitGuardMeshes(): void {
-    for (const m of this.orbitMeshes) {
-      this.scene.remove(m);
-    }
+    for (const m of this.orbitMeshes) this.scene.remove(m);
     this.orbitMeshes = [];
     const count = this.perkStacks.get('orbit_blade') ?? 0;
     if (count <= 0) return;
-
     const geo = createShurikenGeometry();
     const mat = new THREE.MeshLambertMaterial({ color: TOKENS.hex.cyan });
     for (let i = 0; i < count; i++) {
@@ -807,9 +880,16 @@ export class BladeBuddyGame {
     const charDef = CHARACTERS.find((c) => c.id === save.selectedCharacter) ?? CHARACTERS[0]!;
     const skDef = SIDEKICKS.find((s) => s.id === save.selectedSidekick) ?? SIDEKICKS[0]!;
     const wep = BLADE_WEAPONS.find((w) => w.id === save.selectedWeapon) ?? BLADE_WEAPONS[0]!;
-
     const cdSpeed = skDef.id === 'frost_owl' ? 1.2 : 1.0;
 
+    if (this.toastTimer > 0) this.toastTimer = Math.max(0, this.toastTimer - dt);
+    if (this.foodBuffTimer > 0) {
+      this.foodBuffTimer = Math.max(0, this.foodBuffTimer - dt);
+      if (this.foodBuffTimer === 0) {
+        this.foodBuffDmg = 0;
+        this.foodBuffSpd = 0;
+      }
+    }
     if (this.throwAnimTimer > 0) this.throwAnimTimer = Math.max(0, this.throwAnimTimer - dt);
     if (this.hurtFlashTimer > 0) this.hurtFlashTimer = Math.max(0, this.hurtFlashTimer - dt);
     if (this.happyTimer > 0) this.happyTimer = Math.max(0, this.happyTimer - dt);
@@ -817,17 +897,9 @@ export class BladeBuddyGame {
     if (this.dashCd > 0) this.dashCd = Math.max(0, this.dashCd - dt * cdSpeed);
     if (this.superCd > 0) this.superCd = Math.max(0, this.superCd - dt * cdSpeed);
 
-    this.coinsRateTimer += dt;
-    if (this.coinsRateTimer >= 1.0) {
-      this.coinsPerSec = Math.round(this.coinsRecent / this.coinsRateTimer);
-      this.coinsRecent = 0;
-      this.coinsRateTimer = 0;
-    }
-
     const move = inputManager.sample();
     this.camYaw += move.orbitYawDelta;
 
-    // Determine movement vector (WASD / Joystick / optional LMB ground steer)
     let moveX = move.x;
     let moveZ = move.z;
     if (move.pointerSteerActive) {
@@ -844,7 +916,6 @@ export class BladeBuddyGame {
       }
     }
 
-    // Trigger Dash (SPACE)
     if (move.dashPressed && this.dashCd <= 0 && this.dashTimer <= 0) {
       this.dashCd = SIM_CONFIG.hero.dashCooldown;
       this.dashTimer = SIM_CONFIG.hero.dashDuration;
@@ -864,7 +935,6 @@ export class BladeBuddyGame {
       this.spawnPopParticles(this.heroX, 0.9, this.heroZ, TOKENS.hex.cyan, 10);
     }
 
-    // Trigger Super Throw (E)
     if (move.superPressed && this.superCd <= 0) {
       this.superCd = SIM_CONFIG.hero.superCooldown;
       this.throwAnimTimer = 0.24;
@@ -888,7 +958,6 @@ export class BladeBuddyGame {
       this.triggerCameraPunch(0.12, 0.16);
     }
 
-    // Hero movement
     this.prevHeroX = this.heroX;
     this.prevHeroZ = this.heroZ;
 
@@ -897,7 +966,7 @@ export class BladeBuddyGame {
     const pupSpeed = skDef.id === 'pup_bot' ? 0.12 : 0;
     const totalSpeed =
       SIM_CONFIG.hero.baseSpeed *
-      (1 + forgeSpeed + swiftPerk + charDef.speedBonus + pupSpeed + this.momentum * 0.15);
+      (1 + forgeSpeed + swiftPerk + charDef.speedBonus + pupSpeed + this.foodBuffSpd + this.momentum * 0.15);
 
     if (this.dashTimer > 0) {
       this.dashTimer = Math.max(0, this.dashTimer - dt);
@@ -935,11 +1004,34 @@ export class BladeBuddyGame {
       }
     }
 
-    // Clamp to adventure meadow bounds
-    this.heroX = Math.max(-25, Math.min(25, this.heroX));
-    this.heroZ = Math.max(-28, Math.min(24, this.heroZ));
+    // Clamp bounds & check Castle Gate / Exit Portals!
+    if (this.area === 'exterior') {
+      this.heroX = Math.max(-25, Math.min(25, this.heroX));
+      this.heroZ = Math.max(-32, Math.min(24, this.heroZ));
+      if (this.questStage === 'enter_castle' && this.heroZ <= -29.2 && Math.abs(this.heroX) < 3.6) {
+        this.enterCastleInterior();
+        return;
+      }
+    } else {
+      this.heroX = Math.max(-21, Math.min(21, this.heroX));
+      this.heroZ = Math.max(-20, Math.min(22, this.heroZ));
+      if (!this.dragonActive && Math.hypot(this.heroX, this.heroZ - 20) < 2.4) {
+        this.exitCastleToMeadow();
+        return;
+      }
+    }
 
-    // Orbiting Guard Blades perk
+    // Check Dash smashing nearby Wooden Crates / Treasure Chests
+    if (this.dashTimer > 0) {
+      for (const prop of this.world.props) {
+        if (!prop.active || prop.area !== this.area) continue;
+        if (Math.hypot(prop.x - this.heroX, prop.z - this.heroZ) < 2.2) {
+          this.damageProp(prop, 50);
+        }
+      }
+    }
+
+    // Orbiting Guard Blades
     if (this.orbitMeshes.length > 0) {
       this.orbitPhase += dt * 4.2;
       const guardDmg = this.computeBladeDamage(charDef, skDef, wep) * 0.9;
@@ -964,8 +1056,8 @@ export class BladeBuddyGame {
       }
     }
 
-    // Auto-throw spinning blades when outside Safe Plaza (z < 6.4 or |x| > 6)
-    const inSafePlaza = Math.hypot(this.heroX, this.heroZ - 12) < 5.6;
+    // Auto-throw blades (disabled only inside Safe Plaza exterior)
+    const inSafePlaza = this.area === 'exterior' && Math.hypot(this.heroX, this.heroZ - 12) < 5.6;
     const fireForge = (save.forgeLevels['fireRate'] ?? 0) * 0.1;
     const quickPerk = (this.perkStacks.get('quick_hands') ?? 0) * 0.22;
     const fireRateMult = (1 + fireForge + quickPerk) * wep.fireRateMult;
@@ -973,7 +1065,7 @@ export class BladeBuddyGame {
 
     this.throwCooldown -= dt * fireRateMult;
     if (!inSafePlaza && this.throwCooldown <= 0) {
-      const target = this.findNearestEnemy(throwRange);
+      const target = this.findBestTarget(throwRange);
       if (target) {
         this.throwCooldown = SIM_CONFIG.hero.throwCooldown;
         this.throwAnimTimer = 0.16;
@@ -981,9 +1073,7 @@ export class BladeBuddyGame {
         const dx = target.x - this.heroX;
         const dz = target.z - this.heroZ;
         const baseAngle = Math.atan2(dx, dz);
-        if (this.heroMoveRatio < 0.05) {
-          this.heroYaw = baseAngle;
-        }
+        if (this.heroMoveRatio < 0.05) this.heroYaw = baseAngle;
 
         const count = 1 + (this.perkStacks.get('twin_blades') ?? 0);
         const pierce = this.perkStacks.get('piercing') ?? 0;
@@ -1015,24 +1105,22 @@ export class BladeBuddyGame {
       }
     }
 
-    // Wave & Enemy Spawning
-    this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0) {
-      this.spawnTimer = Math.max(0.4, 1.05 - this.waveNumber * 0.12);
-      let activeEnemies = 0;
-      for (const e of this.enemies) if (e.active) activeEnemies++;
-      if (activeEnemies < 28) {
-        this.spawnEnemy(this.pickWaveEnemyType());
+    // Spawning in Meadow / Castle
+    if (this.area === 'exterior' && this.questStage === 'meadow_waves') {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0) {
+        this.spawnTimer = Math.max(0.45, 1.05 - this.waveNumber * 0.12);
+        let activeEnemies = 0;
+        for (const e of this.enemies) if (e.active) activeEnemies++;
+        if (activeEnemies < 22) {
+          this.spawnEnemy(this.pickWaveEnemyType());
+        }
       }
+    } else if (this.area === 'castle' && this.dragonActive) {
+      this.updateDragonBoss(dt);
     }
 
-    if (this.waveNumber >= this.currentZone.wavesToBoss && !this.bossSpawned) {
-      this.bossSpawned = true;
-      this.spawnEnemy('boss', 0, -24);
-      audioSystem.playBossRoar();
-    }
-
-    // Update Projectiles
+    // Update Projectiles (hit Enemies, Dragon Boss, and Destructible Crates/Chests!)
     const hasBoomerang = (this.perkStacks.get('boomerang') ?? 0) > 0;
     for (const p of this.projectiles) {
       if (!p.active) continue;
@@ -1064,6 +1152,35 @@ export class BladeBuddyGame {
         continue;
       }
 
+      // Hit Dragon Boss
+      if (this.area === 'castle' && this.dragonActive) {
+        const ddx = this.dragonX - p.x;
+        const ddz = this.dragonZ - p.z;
+        if (ddx * ddx + ddz * ddz <= 3.2 * 3.2 && !p.hitIds.has(-999)) {
+          p.hitIds.add(-999);
+          this.damageDragon(p.damage, p.isCrit);
+          if (p.pierceLeft > 0) p.pierceLeft -= 1;
+          else {
+            p.active = false;
+            continue;
+          }
+        }
+      }
+
+      // Hit Destructible Crates & Treasure Chests
+      let hitProp = false;
+      for (const prop of this.world.props) {
+        if (!prop.active || prop.area !== this.area) continue;
+        if (Math.hypot(prop.x - p.x, prop.z - p.z) < 1.45) {
+          this.damageProp(prop, p.damage);
+          p.active = false;
+          hitProp = true;
+          break;
+        }
+      }
+      if (hitProp) continue;
+
+      // Hit regular monsters
       for (const e of this.enemies) {
         if (!e.active || p.hitIds.has(e.id)) continue;
         const dx = e.x - p.x;
@@ -1072,10 +1189,7 @@ export class BladeBuddyGame {
         if (dx * dx + dz * dz <= hitR * hitR) {
           p.hitIds.add(e.id);
           this.hitEnemy(e, p.damage, p.isCrit, p.vx, p.vz);
-
-          if ((this.perkStacks.get('frost_edge') ?? 0) > 0) {
-            e.chillTimer = 2.2;
-          }
+          if ((this.perkStacks.get('frost_edge') ?? 0) > 0) e.chillTimer = 2.2;
 
           if (p.bouncesLeft > 0) {
             p.bouncesLeft -= 1;
@@ -1089,10 +1203,8 @@ export class BladeBuddyGame {
               continue;
             }
           }
-
-          if (p.pierceLeft > 0) {
-            p.pierceLeft -= 1;
-          } else {
+          if (p.pierceLeft > 0) p.pierceLeft -= 1;
+          else {
             p.active = false;
             break;
           }
@@ -1105,7 +1217,7 @@ export class BladeBuddyGame {
       if (!e.active) continue;
       e.prevX = e.x;
       e.prevZ = e.z;
-      e.wobblePhase += dt * (e.kind === 'sprout' ? 10 : 7.5);
+      e.wobblePhase += dt * (e.kind === 'sprout' || e.kind === 'drake' ? 10 : 7.5);
       if (e.flashTimer > 0) e.flashTimer = Math.max(0, e.flashTimer - dt);
       if (e.squashTimer > 0) e.squashTimer = Math.max(0, e.squashTimer - dt);
       if (e.contactCooldown > 0) e.contactCooldown = Math.max(0, e.contactCooldown - dt);
@@ -1144,13 +1256,31 @@ export class BladeBuddyGame {
         this.damageHero(e.damage);
       }
 
-      // Keep monsters outside the Safe Plaza (0, 12, radius 6.2)
-      const pdx = e.x;
-      const pdz = e.z - 12;
-      const pDist = Math.hypot(pdx, pdz) || 1;
-      if (pDist < 6.4) {
-        e.x = (pdx / pDist) * 6.4;
-        e.z = 12 + (pdz / pDist) * 6.4;
+      if (this.area === 'exterior') {
+        const pdx = e.x;
+        const pdz = e.z - 12;
+        const pDist = Math.hypot(pdx, pdz) || 1;
+        if (pDist < 6.4) {
+          e.x = (pdx / pDist) * 6.4;
+          e.z = 12 + (pdz / pDist) * 6.4;
+        }
+      }
+    }
+
+    // Update Dragon Fireballs
+    for (const ep of this.enemyProjs) {
+      if (!ep.active) continue;
+      ep.life -= dt;
+      ep.x += ep.vx * dt;
+      ep.z += ep.vz * dt;
+      if (ep.life <= 0) {
+        ep.active = false;
+        continue;
+      }
+      if (this.dashTimer <= 0 && Math.hypot(ep.x - this.heroX, ep.z - this.heroZ) < 1.15) {
+        ep.active = false;
+        this.damageHero(ep.damage);
+        this.spawnPopParticles(this.heroX, 1.2, this.heroZ, TOKENS.hex.primaryOrange, 10);
       }
     }
 
@@ -1169,7 +1299,6 @@ export class BladeBuddyGame {
         c.active = false;
         continue;
       }
-
       const dx = this.heroX - c.x;
       const dz = this.heroZ - c.z;
       const dist = Math.hypot(dx, dz) || 1;
@@ -1191,17 +1320,48 @@ export class BladeBuddyGame {
           c.vz *= 0.72;
         }
       }
-
       if (dist < 1.1) {
         c.active = false;
         audioSystem.playCoinDing();
         save.coins += c.value;
-        this.coinsRecent += c.value;
         saveSystem.markDirty();
       }
     }
 
-    // Update Particles & Damage Pops
+    // Update Food Drops (auto-eat if injured, else store in Food Bag!)
+    for (const f of this.foodDrops) {
+      if (!f.active) continue;
+      f.life -= dt;
+      f.spin += dt * 3;
+      if (f.life <= 0) {
+        f.active = false;
+        continue;
+      }
+      f.vy -= 16 * dt;
+      f.x += f.vx * dt;
+      f.z += f.vz * dt;
+      f.y += f.vy * dt;
+      if (f.y < 0.6) {
+        f.y = 0.6;
+        f.vy = 0;
+        f.vx *= 0.7;
+        f.vz *= 0.7;
+      }
+
+      if (Math.hypot(this.heroX - f.x, this.heroZ - f.z) < 1.8) {
+        f.active = false;
+        if (this.hp < this.maxHp * 0.92) {
+          this.applyFoodEffect(f.kind);
+        } else {
+          save.foodBag[f.kind] = (save.foodBag[f.kind] ?? 0) + 1;
+          audioSystem.playCoinDing();
+          this.spawnDamagePop(this.heroX, 2.5, this.heroZ, `+1 ${FOODS[f.kind].name}!`, false);
+          saveSystem.markDirty();
+        }
+      }
+    }
+
+    // Particles & Damage Pops
     for (const pt of this.particles) {
       if (!pt.active) continue;
       pt.life -= dt;
@@ -1227,6 +1387,123 @@ export class BladeBuddyGame {
     }
   }
 
+  private updateDragonBoss(dt: number): void {
+    if (this.dragonFlash > 0) this.dragonFlash = Math.max(0, this.dragonFlash - dt);
+    if (this.dragonRoarTimer > 0) this.dragonRoarTimer = Math.max(0, this.dragonRoarTimer - dt);
+
+    this.dragonFlyAngle += dt * 0.85;
+    this.dragonX = Math.sin(this.dragonFlyAngle) * 10;
+    this.dragonZ = -9 + Math.cos(this.dragonFlyAngle * 1.4) * 5;
+    this.dragonRig.root.position.set(this.dragonX, 0, this.dragonZ);
+
+    const dx = this.heroX - this.dragonX;
+    const dz = this.heroZ - this.dragonZ;
+    this.dragonRig.root.rotation.y = Math.atan2(dx, dz);
+    this.dragonRig.update(dt, this.dragonFlash, this.dragonRoarTimer > 0);
+
+    this.dragonAttackTimer -= dt;
+    if (this.dragonAttackTimer <= 0) {
+      this.dragonAttackTimer = 2.0;
+      this.dragonRoarTimer = 0.45;
+      const baseA = Math.atan2(dx, dz);
+      for (let i = -2; i <= 2; i++) {
+        const a = baseA + i * 0.22;
+        const slot = this.enemyProjs.find((ep) => !ep.active);
+        if (!slot) break;
+        slot.active = true;
+        slot.x = this.dragonX;
+        slot.y = 2.2;
+        slot.z = this.dragonZ;
+        slot.vx = Math.sin(a) * 11.5;
+        slot.vz = Math.cos(a) * 11.5;
+        slot.damage = 16;
+        slot.life = 4.0;
+      }
+      // Also periodically summon a Baby Wyvern minion
+      let activeCount = 0;
+      for (const e of this.enemies) if (e.active) activeCount++;
+      if (activeCount < 4) {
+        this.spawnEnemy('drake', this.dragonX + (Math.random() - 0.5) * 6, this.dragonZ + 3);
+      }
+    }
+  }
+
+  private damageDragon(amount: number, isCrit: boolean): void {
+    if (!this.dragonActive) return;
+    this.dragonHp -= amount;
+    this.dragonFlash = 0.1;
+    audioSystem.playHitPop(isCrit);
+    this.spawnDamagePop(this.dragonX, 5.2, this.dragonZ, `${Math.round(amount)}${isCrit ? '!' : ''}`, isCrit);
+    this.spawnPopParticles(this.dragonX, 2.8, this.dragonZ, TOKENS.hex.primaryOrange, 8);
+    if (isCrit) {
+      this.hitstopTimer = 0.04;
+      this.triggerCameraPunch(0.1, 0.16);
+    }
+
+    if (this.dragonHp <= 0) {
+      this.dragonActive = false;
+      this.dragonRig.root.visible = false;
+      audioSystem.playBossRoar();
+      this.spawnPopParticles(this.dragonX, 3.0, this.dragonZ, TOKENS.hex.rewardGold, 36);
+      this.spawnCoinBurst(this.dragonX, this.dragonZ, 380, 12);
+      this.spawnFoodDrop(this.dragonX, this.dragonZ, 'pie');
+
+      const save = saveSystem.get();
+      save.gems += 12;
+      save.dragonsSlain += 1;
+      save.coins += 300;
+      if (this.currentZone.id === 'meadow' && !save.unlockedZones.includes('sugar')) {
+        save.unlockedZones.push('sugar');
+      } else if (this.currentZone.id === 'sugar' && !save.unlockedZones.includes('lava')) {
+        save.unlockedZones.push('lava');
+      }
+      if (this.elapsedSec < save.bestTimeSec || save.bestTimeSec === 0) {
+        save.bestTimeSec = Math.round(this.elapsedSec);
+      }
+      saveSystem.recordLeaderboard(save.coins + this.kills * 20);
+      crazyGames.happytime();
+
+      this.runState = 'victory';
+      crazyGames.gameplayStop();
+      this.emitHud();
+    }
+  }
+
+  private damageProp(prop: { active: boolean; isChest: boolean; x: number; z: number; hp: number; mesh: THREE.Group }, dmg: number): void {
+    prop.hp -= dmg;
+    audioSystem.playCrateSmash();
+    this.spawnPopParticles(prop.x, 1.0, prop.z, prop.isChest ? TOKENS.hex.rewardGold : TOKENS.hex.wood, 8);
+    if (prop.hp <= 0) {
+      prop.active = false;
+      prop.mesh.visible = false;
+      this.spawnCoinBurst(prop.x, prop.z, prop.isChest ? 90 : 35, prop.isChest ? 5 : 3);
+      if (prop.isChest) {
+        saveSystem.get().gems += 3;
+        this.spawnFoodDrop(prop.x, prop.z, Math.random() < 0.5 ? 'pie' : 'drumstick');
+        this.spawnDamagePop(prop.x, 2.2, prop.z, '+3 GEMS!', true);
+      } else {
+        this.spawnFoodDrop(prop.x, prop.z, Math.random() < 0.35 ? 'drumstick' : 'apple');
+      }
+      saveSystem.markDirty();
+    }
+  }
+
+  private spawnFoodDrop(x: number, z: number, kind: FoodTypeId): void {
+    const slot = this.foodDrops.find((f) => !f.active);
+    if (!slot) return;
+    const a = Math.random() * Math.PI * 2;
+    slot.active = true;
+    slot.kind = kind;
+    slot.x = x;
+    slot.y = 1.0;
+    slot.z = z;
+    slot.vx = Math.cos(a) * 2.8;
+    slot.vy = 5.0;
+    slot.vz = Math.sin(a) * 2.8;
+    slot.spin = 0;
+    slot.life = 28;
+  }
+
   private computeBladeDamage(
     charDef: (typeof CHARACTERS)[number],
     skDef: (typeof SIDEKICKS)[number],
@@ -1240,7 +1517,7 @@ export class BladeBuddyGame {
     const ascendMult = 1 + save.ascendCount * 0.5;
     return (
       SIM_CONFIG.hero.baseDamage *
-      (1 + dmgForge + bigPerk + skBonus + momBonus) *
+      (1 + dmgForge + bigPerk + skBonus + momBonus + this.foodBuffDmg) *
       wep.damageMult *
       ascendMult
     );
@@ -1248,22 +1525,33 @@ export class BladeBuddyGame {
 
   private pickWaveEnemyType(): EnemyTypeId {
     const r = Math.random();
-    if (this.waveNumber === 1) return r < 0.7 ? 'gloop' : 'sprout';
-    if (this.waveNumber === 2) {
-      if (r < 0.45) return 'gloop';
-      if (r < 0.75) return 'sprout';
-      return 'splitty';
+    if (this.waveNumber === 1) {
+      if (r < 0.55) return 'gloop';
+      if (r < 0.8) return 'sprout';
+      return 'drake';
     }
-    if (r < 0.3) return 'gloop';
-    if (r < 0.5) return 'sprout';
-    if (r < 0.7) return 'splitty';
-    if (r < 0.85) return 'boulder';
-    return 'zippy';
+    if (r < 0.28) return 'gloop';
+    if (r < 0.48) return 'sprout';
+    if (r < 0.66) return 'splitty';
+    if (r < 0.82) return 'boulder';
+    if (r < 0.92) return 'zippy';
+    return 'drake';
   }
 
-  private findNearestEnemy(maxRange: number): EnemySlot | null {
-    let best: EnemySlot | null = null;
+  private findBestTarget(maxRange: number): { x: number; z: number } | null {
+    let best: { x: number; z: number } | null = null;
     let bestDistSq = maxRange * maxRange;
+
+    if (this.area === 'castle' && this.dragonActive) {
+      const dx = this.dragonX - this.heroX;
+      const dz = this.dragonZ - this.heroZ;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = { x: this.dragonX, z: this.dragonZ };
+      }
+    }
+
     for (const e of this.enemies) {
       if (!e.active) continue;
       const dx = e.x - this.heroX;
@@ -1277,12 +1565,7 @@ export class BladeBuddyGame {
     return best;
   }
 
-  private findNearestEnemyFrom(
-    x: number,
-    z: number,
-    maxRange: number,
-    ignore: Set<number>
-  ): EnemySlot | null {
+  private findNearestEnemyFrom(x: number, z: number, maxRange: number, ignore: Set<number>): EnemySlot | null {
     let best: EnemySlot | null = null;
     let bestDistSq = maxRange * maxRange;
     for (const e of this.enemies) {
@@ -1302,16 +1585,15 @@ export class BladeBuddyGame {
     const slot = this.enemies.find((e) => !e.active);
     if (!slot) return;
     const stats = ENEMY_STATS[kind];
-    const zoneScale = this.currentZone.id === 'lava' ? 2.1 : this.currentZone.id === 'sugar' ? 1.45 : 1.0;
-    const waveScale = 1 + (this.waveNumber - 1) * 0.22;
+    const zoneScale = this.currentZone.id === 'lava' ? 2.0 : this.currentZone.id === 'sugar' ? 1.45 : 1.0;
 
     let x = customX;
     let z = customZ;
     if (x === undefined || z === undefined) {
       const a = Math.random() * Math.PI * 2;
-      const dist = 16 + Math.random() * 8;
+      const dist = 15 + Math.random() * 7;
       x = Math.max(-23, Math.min(23, this.heroX + Math.cos(a) * dist));
-      z = Math.max(-26, Math.min(6, this.heroZ + Math.sin(a) * dist));
+      z = Math.max(-26, Math.min(4, this.heroZ + Math.sin(a) * dist));
     }
 
     slot.active = true;
@@ -1321,7 +1603,7 @@ export class BladeBuddyGame {
     slot.z = z;
     slot.prevX = x;
     slot.prevZ = z;
-    slot.maxHp = Math.round(stats.hp * zoneScale * waveScale);
+    slot.maxHp = Math.round(stats.hp * zoneScale);
     slot.hp = slot.maxHp;
     slot.speed = stats.speed;
     slot.radius = stats.radius;
@@ -1361,31 +1643,24 @@ export class BladeBuddyGame {
     slot.isCrit = isCrit;
     slot.pierceLeft = pierceLeft;
     slot.bouncesLeft = bouncesLeft;
-    slot.boomerangTimer = 0;
     slot.returning = false;
     slot.scale = scale;
     slot.life = 0.95;
     slot.hitIds.clear();
   }
 
-  private hitEnemy(
-    e: EnemySlot,
-    damage: number,
-    isCrit: boolean,
-    vx: number,
-    vz: number
-  ): void {
+  private hitEnemy(e: EnemySlot, damage: number, isCrit: boolean, vx: number, vz: number): void {
     e.hp -= damage;
     e.flashTimer = 0.1;
     e.squashTimer = 0.18;
 
     const len = Math.hypot(vx, vz) || 1;
-    const kb = e.kind === 'boss' ? 0.15 : 0.65;
+    const kb = e.kind === 'golem' ? 0.25 : 0.65;
     e.x += (vx / len) * kb;
     e.z += (vz / len) * kb;
 
     audioSystem.playHitPop(isCrit);
-    this.spawnDamagePop(e.x, e.kind === 'boss' ? 3.5 : 2.0, e.z, `${Math.round(damage)}${isCrit ? '!' : ''}`, isCrit);
+    this.spawnDamagePop(e.x, e.kind === 'golem' ? 3.4 : 2.0, e.z, `${Math.round(damage)}${isCrit ? '!' : ''}`, isCrit);
     this.spawnPopParticles(e.x, 1.0, e.z, isCrit ? TOKENS.hex.rewardGold : TOKENS.hex.cyan, 6);
 
     if (isCrit) {
@@ -1410,9 +1685,12 @@ export class BladeBuddyGame {
       const skCoin = skDef.id === 'gold_slime' ? 0.25 : 0;
       const coinMult = 1 + coinForge + kingPerk + charDef.coinBonus + skCoin;
 
-      this.spawnPopParticles(e.x, 0.9, e.z, TOKENS.hex.rewardGold, e.kind === 'boss' ? 26 : 10);
+      this.spawnPopParticles(e.x, 0.9, e.z, TOKENS.hex.rewardGold, e.kind === 'golem' ? 22 : 10);
       this.spawnPopParticles(e.x, 0.9, e.z, stats.colorHex, 6);
-      this.spawnCoinBurst(e.x, e.z, Math.round(stats.coinValue * coinMult), e.kind === 'boss' ? 8 : 2);
+      this.spawnCoinBurst(e.x, e.z, Math.round(stats.coinValue * coinMult), e.kind === 'golem' ? 6 : 2);
+      if (Math.random() < 0.22 || e.kind === 'golem') {
+        this.spawnFoodDrop(e.x, e.z, e.kind === 'golem' ? 'drumstick' : 'apple');
+      }
       this.grantXp(stats.xpValue);
 
       if (e.kind === 'splitty') {
@@ -1420,23 +1698,23 @@ export class BladeBuddyGame {
         this.spawnEnemy('sprout', e.x + 1.0, e.z);
       }
 
-      if (e.kind === 'boss') {
-        save.gems += 5;
-        if (this.elapsedSec < save.bestTimeSec || save.bestTimeSec === 0) {
-          save.bestTimeSec = Math.round(this.elapsedSec);
+      if (e.kind === 'golem') {
+        this.questStage = 'enter_castle';
+        this.world.setGateOpen(true);
+        audioSystem.playPortalWhoosh();
+        this.showToast('CASTLE GATE UNLOCKED!', 'Run north into the glowing Castle Gate to face the Dragon!');
+      } else if (this.questStage === 'meadow_waves' && this.waveKills >= this.waveGoal) {
+        if (this.waveNumber < this.currentZone.wavesBeforeCastle) {
+          this.waveNumber += 1;
+          this.waveKills = 0;
+          this.waveGoal += 4;
+          this.showToast(`WAVE ${this.waveNumber}!`, 'Stronger monsters incoming!');
+        } else {
+          this.questStage = 'gatekeeper';
+          this.spawnEnemy('golem', 0, -20);
+          audioSystem.playBossRoar();
+          this.showToast(`${this.currentZone.golemName.toUpperCase()}!`, 'Defeat the Gatekeeper to open the Castle!');
         }
-        saveSystem.recordLeaderboard(save.coins + this.kills * 15);
-        crazyGames.happytime();
-        this.runState = 'victory';
-        crazyGames.gameplayStop();
-        this.emitHud();
-        return;
-      }
-
-      if (this.waveKills >= this.waveGoal && this.waveNumber < this.currentZone.wavesToBoss) {
-        this.waveNumber += 1;
-        this.waveKills = 0;
-        this.waveGoal += 4;
       }
     }
   }
@@ -1464,13 +1742,7 @@ export class BladeBuddyGame {
     }
   }
 
-  private spawnPopParticles(
-    x: number,
-    y: number,
-    z: number,
-    colorHex: number,
-    count: number
-  ): void {
+  private spawnPopParticles(x: number, y: number, z: number, colorHex: number, count: number): void {
     const scaled = Math.max(2, Math.round(count * qualityScaler.getParticleMultiplier()));
     let spawned = 0;
     for (const pt of this.particles) {
@@ -1526,9 +1798,7 @@ export class BladeBuddyGame {
       }
     }
     save.xp = this.xp;
-    if (this.level > save.level) {
-      save.level = this.level;
-    }
+    if (this.level > save.level) save.level = this.level;
   }
 
   private damageHero(amount: number): void {
@@ -1592,15 +1862,17 @@ export class BladeBuddyGame {
     }
 
     this.camTarget.set(
-      ix - Math.sin(this.camYaw) * 4.2,
-      1.3,
-      iz - Math.cos(this.camYaw) * 4.2
+      ix - Math.sin(this.camYaw) * 4.5,
+      1.4,
+      iz - Math.cos(this.camYaw) * 4.5
     );
     this.camera.lookAt(this.camTarget);
 
     this.syncEnemyInstances(alpha);
     this.syncBladeInstances(alpha);
+    this.syncFireballInstances();
     this.syncCoinInstances(alpha);
+    this.syncFoodInstances();
     this.syncParticleInstances();
     this.projectOverlays();
 
@@ -1613,15 +1885,16 @@ export class BladeBuddyGame {
       if (!e.active) continue;
       const ex = e.prevX + (e.x - e.prevX) * alpha;
       const ez = e.prevZ + (e.z - e.prevZ) * alpha;
-      const baseScale = e.kind === 'boss' ? 2.5 : e.kind === 'boulder' ? 1.35 : e.kind === 'sprout' ? 0.78 : 1.0;
+      const baseScale = e.kind === 'golem' ? 2.2 : e.kind === 'boulder' ? 1.35 : e.kind === 'sprout' ? 0.78 : 1.0;
 
-      const hop = Math.abs(Math.sin(e.wobblePhase)) * 0.25 * baseScale;
+      const hover = e.kind === 'drake' ? 1.2 + Math.sin(e.wobblePhase) * 0.35 : 0;
+      const hop = e.kind === 'drake' ? 0 : Math.abs(Math.sin(e.wobblePhase)) * 0.25 * baseScale;
       const squash = e.squashTimer > 0 ? 0.22 : Math.sin(e.wobblePhase) * 0.08;
       const sx = baseScale * (1 + squash);
       const sy = baseScale * (1 - squash);
       const sz = baseScale * (1 + squash);
 
-      this.dummyPos.set(ex, 0.76 * sy + hop, ez);
+      this.dummyPos.set(ex, 0.76 * sy + hop + hover, ez);
       this.dummyEuler.set(0, e.facingYaw, 0);
       this.dummyQuat.setFromEuler(this.dummyEuler);
       this.dummyScale.set(sx, sy, sz);
@@ -1629,13 +1902,7 @@ export class BladeBuddyGame {
       this.enemyMesh.setMatrixAt(idx, this.dummyMat);
 
       const colorHex =
-        e.flashTimer > 0
-          ? 0xffffff
-          : e.chillTimer > 0
-            ? TOKENS.hex.cyan
-            : e.kind === 'boss'
-              ? this.currentZone.bossColor
-              : ENEMY_STATS[e.kind].colorHex;
+        e.flashTimer > 0 ? 0xffffff : e.chillTimer > 0 ? TOKENS.hex.cyan : ENEMY_STATS[e.kind].colorHex;
       this.dummyColor.setHex(colorHex);
       this.enemyMesh.setColorAt(idx, this.dummyColor);
 
@@ -1703,6 +1970,21 @@ export class BladeBuddyGame {
     this.bladeTrailMesh.instanceMatrix.needsUpdate = true;
   }
 
+  private syncFireballInstances(): void {
+    let idx = 0;
+    for (const ep of this.enemyProjs) {
+      if (!ep.active) continue;
+      this.dummyPos.set(ep.x, ep.y, ep.z);
+      this.dummyQuat.identity();
+      this.dummyScale.set(1, 1, 1);
+      this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
+      this.fireballMesh.setMatrixAt(idx, this.dummyMat);
+      idx++;
+    }
+    this.fireballMesh.count = idx;
+    this.fireballMesh.instanceMatrix.needsUpdate = true;
+  }
+
   private syncCoinInstances(alpha: number): void {
     let idx = 0;
     for (const c of this.coins) {
@@ -1737,6 +2019,26 @@ export class BladeBuddyGame {
     this.coinMesh.instanceMatrix.needsUpdate = true;
     this.coinOutlineMesh.instanceMatrix.needsUpdate = true;
     this.coinRingMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private syncFoodInstances(): void {
+    let idx = 0;
+    for (const f of this.foodDrops) {
+      if (!f.active) continue;
+      const bob = Math.sin(f.spin * 1.5) * 0.16;
+      this.dummyPos.set(f.x, f.y + bob, f.z);
+      this.dummyEuler.set(0, f.spin, 0);
+      this.dummyQuat.setFromEuler(this.dummyEuler);
+      this.dummyScale.set(1, 1, 1);
+      this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
+      this.foodMesh.setMatrixAt(idx, this.dummyMat);
+      this.dummyColor.setHex(FOODS[f.kind].colorHex);
+      this.foodMesh.setColorAt(idx, this.dummyColor);
+      idx++;
+    }
+    this.foodMesh.count = idx;
+    this.foodMesh.instanceMatrix.needsUpdate = true;
+    if (this.foodMesh.instanceColor) this.foodMesh.instanceColor.needsUpdate = true;
   }
 
   private syncParticleInstances(): void {
@@ -1794,7 +2096,7 @@ export class BladeBuddyGame {
         hpView.active = false;
         continue;
       }
-      const headY = e.kind === 'boss' ? 4.4 : 2.1;
+      const headY = e.kind === 'golem' ? 4.2 : 2.1;
       this.projVec.set(e.x, headY, e.z).project(this.camera);
       if (this.projVec.z > 1) {
         hpView.active = false;
@@ -1804,15 +2106,25 @@ export class BladeBuddyGame {
       hpView.screenX = (this.projVec.x * 0.5 + 0.5) * w;
       hpView.screenY = (-this.projVec.y * 0.5 + 0.5) * h;
       hpView.pct = Math.max(0, Math.min(1, e.hp / Math.max(1, e.maxHp)));
-      hpView.isBoss = e.kind === 'boss';
+      hpView.isBoss = e.kind === 'golem';
     }
+  }
+
+  private getObjectiveText(): string {
+    if (this.questStage === 'meadow_waves') {
+      return `Wave ${this.waveNumber}/${this.currentZone.wavesBeforeCastle} • Defeat ${this.waveKills}/${this.waveGoal}`;
+    }
+    if (this.questStage === 'gatekeeper') {
+      return `Defeat ${this.currentZone.golemName}!`;
+    }
+    if (this.questStage === 'enter_castle') {
+      return 'Walk into the open Castle Gate!';
+    }
+    return `Slay ${this.currentZone.dragonName}!`;
   }
 
   private emitHud(): void {
     const save = saveSystem.get();
-    const charDef = CHARACTERS.find((c) => c.id === save.selectedCharacter) ?? CHARACTERS[0]!;
-    const boss = this.enemies.find((e) => e.active && e.kind === 'boss');
-
     const activePerks = Array.from(this.perkStacks.entries())
       .map(([id, stacks]) => {
         const def = PERKS.find((p) => p.id === id);
@@ -1820,33 +2132,39 @@ export class BladeBuddyGame {
       })
       .filter((x): x is { def: PerkDef; stacks: number } => Boolean(x));
 
+    const golem = this.enemies.find((e) => e.active && e.kind === 'golem');
+    const bossActive = this.dragonActive || Boolean(golem);
+
     this.onHudUpdate({
       state: this.runState,
+      area: this.area,
+      questStage: this.questStage,
+      objectiveText: this.getObjectiveText(),
+      toastTitle: this.toastTimer > 0 ? this.toastTitle : '',
+      toastBody: this.toastTimer > 0 ? this.toastBody : '',
       hp: Math.ceil(this.hp),
       maxHp: this.maxHp,
       xp: this.xp,
       xpToNext: this.xpToNext,
       level: this.level,
       coins: save.coins,
-      coinsPerSec: this.coinsPerSec,
       gems: save.gems,
-      speedStat: Math.round(SIM_CONFIG.hero.baseSpeed * (1 + charDef.speedBonus + this.momentum * 0.15) * 10),
-      momentumRatio: this.momentum,
+      foodBag: { ...save.foodBag },
+      foodBuffRemaining: this.foodBuffTimer,
+      foodBuffName: this.foodBuffName,
       kills: this.kills,
-      waveKills: this.waveKills,
-      waveGoal: this.waveGoal,
       waveNumber: this.waveNumber,
-      wavesTotal: this.currentZone.wavesToBoss,
+      wavesTotal: this.currentZone.wavesBeforeCastle,
       zone: this.currentZone,
       elapsedSec: this.elapsedSec,
       dashCdRemaining: this.dashCd,
       dashCdMax: SIM_CONFIG.hero.dashCooldown,
       superCdRemaining: this.superCd,
       superCdMax: SIM_CONFIG.hero.superCooldown,
-      bossActive: Boolean(boss),
-      bossName: this.currentZone.bossName,
-      bossHp: boss ? Math.max(0, Math.ceil(boss.hp)) : 0,
-      bossMaxHp: boss ? boss.maxHp : 1,
+      bossActive,
+      bossName: this.dragonActive ? this.currentZone.dragonName : this.currentZone.golemName,
+      bossHp: this.dragonActive ? Math.max(0, Math.ceil(this.dragonHp)) : golem ? Math.max(0, Math.ceil(golem.hp)) : 0,
+      bossMaxHp: this.dragonActive ? this.dragonMaxHp : golem ? golem.maxHp : 1,
       perkChoices: this.perkChoices,
       rerollsLeft: this.rerollsLeft,
       activePerks,

@@ -57,6 +57,8 @@ async function bootstrap(): Promise<void> {
     onRerollPerk: () => game.rerollPerks(),
     onDashClick: () => inputManager.queueDash(),
     onSuperClick: () => inputManager.queueSuper(),
+    onEatFood: () => game.eatBestFood(),
+    onBuyFood: (id) => game.buyAndStoreFood(id),
     onAppearanceChanged: () => game.applyEquippedLook(),
     onZoneSwitch: (zoneId) => game.switchZone(zoneId),
   });
@@ -72,6 +74,7 @@ async function bootstrap(): Promise<void> {
     onOpenPerks: () => hud?.openModal('perks'),
     onOpenWardrobe: () => hud?.openModal('wardrobe'),
     onOpenForge: () => hud?.openModal('forge'),
+    onEatFood: () => game.eatBestFood(),
     onPickPerk: (idx) => game.pickPerk(idx),
     onRerollPerk: () => game.rerollPerks(),
     onAutoBlurPause: () => {

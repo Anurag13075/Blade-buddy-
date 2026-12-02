@@ -45,6 +45,10 @@ export const ICONS = {
 
   pet: `<svg viewBox="0 0 28 28" width="24" height="24" fill="none"><circle cx="14" cy="15" r="9" fill="#FFFFFF" stroke="#0B0F26" stroke-width="2.4"/><polygon points="7,9 6,3 11,7" fill="#141B3A" stroke="#0B0F26" stroke-width="2"/><polygon points="21,9 22,3 17,7" fill="#141B3A" stroke="#0B0F26" stroke-width="2"/><circle cx="10.5" cy="14" r="2" fill="#0B0F26"/><circle cx="17.5" cy="14" r="2" fill="#0B0F26"/></svg>`,
 
+  apple: `<svg viewBox="0 0 28 28" width="23" height="23" fill="none"><path d="M14 8c-4.5 0-8 3-8 8.2C6 21 9.5 25 12.2 25c1 0 1.4-.5 1.8-.5s.8.5 1.8.5C18.5 25 22 21 22 16.2 22 11 18.5 8 14 8Z" fill="#FF4D8D" stroke="#0B0F26" stroke-width="2.4"/><path d="M14 8V4M14 5c2.5-2 5-1 5 1-2 1-3.5 1-5-1Z" stroke="#3DDC5A" stroke-width="2.4" stroke-linecap="round"/><path d="M9.5 12.5a3 4 0 0 1 2-2" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/></svg>`,
+
+  hourglass: `<svg viewBox="0 0 28 28" width="20" height="20" fill="none"><path d="M7 4h14M7 24h14M8 4c0 6 6 8 6 10s-6 4-6 10h12c0-6-6-8-6-10s6-4 6-10H8Z" fill="#FFD23F" stroke="#0B0F26" stroke-width="2.2" stroke-linejoin="round"/></svg>`,
+
   soundOn: `<svg viewBox="0 0 28 28" width="20" height="20" fill="none"><path d="M5 10h5l6-5v18l-6-5H5v-8Z" fill="#3FE6FF" stroke="#0B0F26" stroke-width="2.4" stroke-linejoin="round"/><path d="M19.5 9.5a6 6 0 0 1 0 9M22 7a9.5 9.5 0 0 1 0 14" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round"/></svg>`,
 
   soundOff: `<svg viewBox="0 0 28 28" width="20" height="20" fill="none"><path d="M5 10h5l6-5v18l-6-5H5v-8Z" fill="#94A3B8" stroke="#0B0F26" stroke-width="2.4" stroke-linejoin="round"/><path d="M19 10l5 8M24 10l-5 8" stroke="#FF4D8D" stroke-width="2.8" stroke-linecap="round"/></svg>`,

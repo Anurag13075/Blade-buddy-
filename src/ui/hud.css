@@ -229,6 +229,33 @@
   border-color: #FF4D8D;
 }
 
+.bb-toast {
+  padding: 7px 16px;
+  border-color: #3FE6FF;
+  text-align: center;
+  animation: bbModalPop 0.22s ease-out;
+}
+
+.bb-buff-pill {
+  padding: 5px 12px;
+  border-color: #FFD23F;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.bb-food-btn {
+  padding: 6px 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #ffffff;
+  font-family: 'LilitaTitle', sans-serif;
+  font-size: 16px;
+  cursor: pointer;
+}
+
 /* Top-Right: Zone Chip, Settings, Goal */
 .bb-top-right {
   grid-column: 3;
