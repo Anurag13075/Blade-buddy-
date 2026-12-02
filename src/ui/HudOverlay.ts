@@ -36,6 +36,9 @@ export interface HudActions {
   onBuyFood: (id: FoodTypeId) => boolean;
   onSpinWheel: (useCoins: boolean) => WheelSliceDef | null;
   onAscendHero: () => boolean;
+  onSpireClimb: () => void;
+  onSpireCashOut: () => void;
+  onSpireEnter: () => void;
   onAppearanceChanged: () => void;
   onZoneSwitch: (zoneId: ZoneId) => void;
 }
@@ -86,6 +89,10 @@ export class HudOverlay {
   private goalTextEl!: HTMLSpanElement;
   private compassArrowEl!: HTMLSpanElement;
   private compassLabelEl!: HTMLSpanElement;
+  private minimapEl!: HTMLDivElement;
+  private outpostWrapEl!: HTMLDivElement;
+  private outpostNameEl!: HTMLSpanElement;
+  private outpostFillEl!: HTMLDivElement;
   private hpFillEl!: HTMLDivElement;
   private hpNumEl!: HTMLSpanElement;
   private foodCountEl!: HTMLSpanElement;
@@ -216,6 +223,11 @@ export class HudOverlay {
           <div style="font-size:14px;color:#FFFFFF;" data-el="toast-body">Enter the gate!</div>
         </div>
 
+        <div class="bb-pill bb-outpost-pill bb-hidden" data-el="outpost-wrap">
+          <span class="bb-title-font" style="color:#FFD23F;font-size:14px;" data-el="outpost-name">CAPTURING OUTPOST...</span>
+          <div class="bb-bar-track"><div class="bb-bar-fill bb-fill-gold" data-el="outpost-fill" style="width:0%"></div></div>
+        </div>
+
         <div class="bb-pill bb-boss-pill bb-hidden" data-el="boss-wrap">
           <div class="bb-bar-row">
             <span class="bb-title-font" style="color:#FFD23F;" data-el="boss-name">IGNIS THE SKY DRAGON</span>
@@ -243,6 +255,7 @@ export class HudOverlay {
           <span class="bb-compass-arrow" data-el="compass-arrow">${ICONS.compass}</span>
           <span data-el="compass-label">CASTLE GATE</span>
         </div>
+        <div class="bb-minimap" data-el="minimap"></div>
       </div>
 
       <!-- Right Column: Perks [P], Wardrobe [B], Forge [F], Bakery -->
@@ -365,6 +378,10 @@ export class HudOverlay {
     this.goalTextEl = q('goal-text');
     this.compassArrowEl = q('compass-arrow');
     this.compassLabelEl = q('compass-label');
+    this.minimapEl = q('minimap');
+    this.outpostWrapEl = q('outpost-wrap');
+    this.outpostNameEl = q('outpost-name');
+    this.outpostFillEl = q('outpost-fill');
     this.hpFillEl = q('hp-fill');
     this.hpNumEl = q('hp-num');
     this.foodCountEl = q('food-count');
@@ -517,16 +534,40 @@ export class HudOverlay {
 
     this.screenFxEl.classList.toggle('low-hp', snap.hp > 0 && snap.hp / Math.max(1, snap.maxHp) < 0.32);
     this.screenFxEl.classList.toggle('fever', snap.feverRemaining > 0);
-    this.zoneLabelEl.textContent = snap.area === 'castle' ? 'Castle Hall' : snap.zone.worldCode;
+    this.zoneLabelEl.textContent =
+      snap.area === 'spire' ? `Spire F${snap.spireFloor}` : snap.area === 'castle' ? 'Castle Hall' : snap.zone.worldCode;
     this.goalTextEl.textContent =
-      snap.area === 'castle'
-        ? snap.bossActive
-          ? 'Slay the Dragon!'
-          : 'Vault & Banquet Open!'
-        : 'Enter Castle Anytime!';
+      snap.area === 'spire'
+        ? `Best Floor: ${snap.bestSpireFloor}`
+        : snap.area === 'castle'
+          ? 'Throne, Vault & Spire!'
+          : 'Roam World / Castle / Spire!';
 
     this.compassArrowEl.style.transform = `rotate(${snap.compassAngleDeg.toFixed(1)}deg)`;
     this.compassLabelEl.textContent = snap.compassLabel;
+
+    if (snap.outpostCapturePct > 0) {
+      this.outpostWrapEl.classList.remove('bb-hidden');
+      this.outpostNameEl.textContent = `CAPTURING: ${snap.outpostName.toUpperCase()} (${Math.round(snap.outpostCapturePct * 100)}%)`;
+      this.outpostFillEl.style.width = `${(snap.outpostCapturePct * 100).toFixed(1)}%`;
+    } else {
+      this.outpostWrapEl.classList.add('bb-hidden');
+    }
+
+    // Update Lightweight Live Radar Minimap
+    const mapToPct = (v: number) => Math.max(6, Math.min(94, 50 + (v / snap.minimapHalf) * 46));
+    const riverHtml =
+      snap.area === 'exterior'
+        ? `<div class="bb-minimap-river" style="left:${mapToPct(28).toFixed(1)}%;"></div>`
+        : '';
+    const dotsHtml = snap.minimapDots
+      .map(
+        (d) =>
+          `<div class="bb-minimap-dot" style="left:${mapToPct(d.x).toFixed(1)}%;top:${mapToPct(d.z).toFixed(1)}%;width:${d.size}px;height:${d.size}px;background:${d.color};"></div>`
+      )
+      .join('');
+    const heroHtml = `<div class="bb-minimap-player" style="left:${mapToPct(snap.minimapHeroX).toFixed(1)}%;top:${mapToPct(snap.minimapHeroZ).toFixed(1)}%;"></div>`;
+    this.minimapEl.innerHTML = `${riverHtml}${dotsHtml}${heroHtml}`;
 
     if (snap.comboCount >= 2 || snap.feverRemaining > 0) {
       this.comboPillEl.classList.remove('bb-hidden');
@@ -667,6 +708,10 @@ export class HudOverlay {
 
     if (snap.state === 'levelup') {
       this.renderLevelUpModal(snap);
+      return;
+    }
+    if (snap.state === 'spire_choice') {
+      this.renderSpireChoiceModal(snap);
       return;
     }
     if (snap.state === 'victory' || snap.state === 'gameover') {
@@ -1237,10 +1282,19 @@ export class HudOverlay {
           <button type="button" class="bb-tab ${this.rewardsTab === 'leaderboard' ? 'active' : ''}" data-rtab="leaderboard">LEADERBOARD</button>
         </div>
         ${this.rewardsTab === 'zones' ? `<div class="bb-grid-cards">${zonesHtml}</div>` : lbHtml}
+        <div class="bb-setting-row">
+          <span>Endless Sky Spire (Climb Higher • Best Floor: ${save.bestSpireFloor})</span>
+          <button type="button" class="bb-btn bb-btn-orange" data-act="enter-spire">Enter Sky Spire!</button>
+        </div>
       </div>
     `;
 
     this.modalEl.querySelector('[data-close]')?.addEventListener('click', () => this.closeModal());
+    this.modalEl.querySelector('[data-act="enter-spire"]')?.addEventListener('click', () => {
+      audioSystem.playUiClick();
+      this.activeModal = 'none';
+      this.actions.onSpireEnter();
+    });
     this.modalEl.querySelectorAll<HTMLButtonElement>('[data-rtab]').forEach((b) => {
       b.addEventListener('click', () => {
         this.rewardsTab = b.dataset.rtab as 'zones' | 'leaderboard';
@@ -1320,6 +1374,55 @@ export class HudOverlay {
     this.modalEl.querySelector('[data-act="shake"]')?.addEventListener('click', () => {
       saveSystem.setSettings({ cameraShake: !save.settings.cameraShake });
       this.renderSettingsModal(snap);
+    });
+  }
+
+  private renderSpireChoiceModal(snap: HudSnapshot): void {
+    this.modalEl.classList.remove('bb-hidden');
+    const nextFloor = snap.spireFloor + 1;
+    const bonusCoins = snap.spireFloor * 140;
+    const bonusGems = snap.spireFloor * 4;
+
+    this.modalEl.innerHTML = `
+      <div class="bb-modal" style="width:min(540px,95vw);">
+        <div class="bb-modal-header" style="justify-content:center;">
+          <div style="text-align:center;">
+            <div class="bb-title-font" style="font-size:32px;color:#FFD23F;text-shadow:0 4px 0 #0B0F26;">
+              SPIRE FLOOR ${snap.spireFloor} CLEARED!
+            </div>
+            <div style="font-size:15px;color:#CBD5F5;">
+              Climb higher for wilder worlds &amp; bigger loot, or Cash Out safely!
+            </div>
+          </div>
+        </div>
+        <div class="bb-setting-row">
+          <span>Current Cash-Out Bonus</span>
+          <strong class="bb-title-font" style="color:#3DDC5A;">+${bonusCoins} Coins • +${bonusGems} Gems • +1 Ticket</strong>
+        </div>
+        <div class="bb-setting-row">
+          <span>Best Spire Floor Record</span>
+          <strong class="bb-title-font" style="color:#FFD23F;">Floor ${snap.bestSpireFloor}</strong>
+        </div>
+        <div class="bb-btn-row">
+          <button type="button" class="bb-btn bb-btn-orange" data-act="spire-climb">
+            CLIMB FLOOR ${nextFloor}! (+35% HP)
+          </button>
+          <button type="button" class="bb-btn bb-btn-green" data-act="spire-cashout">
+            CASH OUT TO TOWN
+          </button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('[data-act="spire-climb"]')?.addEventListener('click', () => {
+      audioSystem.playUiClick();
+      this.activeModal = 'none';
+      this.actions.onSpireClimb();
+    });
+    this.modalEl.querySelector('[data-act="spire-cashout"]')?.addEventListener('click', () => {
+      audioSystem.playUiClick();
+      this.activeModal = 'none';
+      this.actions.onSpireCashOut();
     });
   }
 

@@ -62,6 +62,9 @@ async function bootstrap(): Promise<void> {
     onBuyFood: (id) => game.buyAndStoreFood(id),
     onSpinWheel: (useCoins) => game.spinLuckyWheel(useCoins),
     onAscendHero: () => game.ascendHero(),
+    onSpireClimb: () => game.climbNextSpireFloor(),
+    onSpireCashOut: () => game.cashOutSpire(),
+    onSpireEnter: () => game.enterSpireFloor(1),
     onAppearanceChanged: () => game.applyEquippedLook(),
     onZoneSwitch: (zoneId) => game.switchZone(zoneId),
   });

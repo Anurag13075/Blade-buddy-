@@ -13,6 +13,7 @@ import {
   PerkDef,
   SIDEKICKS,
   SIM_CONFIG,
+  SPIRE_THEMES,
   WHEEL_SLICES,
   WheelSliceDef,
   ZONES,
@@ -21,6 +22,7 @@ import {
 } from '../config/gameConfig';
 import { TOKENS } from '../config/tokens';
 import { DragonBossRig } from '../entities/DragonBoss';
+import { GolemTitanRig } from '../entities/GolemTitan';
 import { HeroRig } from '../entities/HeroRig';
 import { crazyGames } from '../sdk/crazyGames';
 import { audioSystem } from '../systems/audio';
@@ -29,13 +31,21 @@ import { qualityScaler } from '../systems/quality';
 import { saveSystem } from '../systems/save';
 import {
   createBlobShadowTexture,
+  createGolemFaceTexture,
   createSlimeFaceTexture,
 } from '../world/ProceduralTextures';
-import { WorldBuilder } from '../world/WorldBuilder';
+import { WorldArea, WorldBuilder } from '../world/WorldBuilder';
 
-export type RunState = 'playing' | 'levelup' | 'paused' | 'victory' | 'gameover';
+export type RunState = 'playing' | 'levelup' | 'paused' | 'victory' | 'gameover' | 'spire_choice';
 export type QuestStage = 'meadow_waves' | 'gatekeeper' | 'enter_castle' | 'dragon_boss';
 export type StationId = 'none' | 'forge' | 'wardrobe' | 'bakery' | 'lucky';
+
+export interface MinimapDot {
+  x: number;
+  z: number;
+  color: string;
+  size: number;
+}
 
 export interface FloatingDamageView {
   active: boolean;
@@ -57,7 +67,16 @@ export interface EnemyHpBarView {
 
 export interface HudSnapshot {
   state: RunState;
-  area: 'exterior' | 'castle';
+  area: WorldArea;
+  spireFloor: number;
+  bestSpireFloor: number;
+  spireRemaining: number;
+  outpostCapturePct: number;
+  outpostName: string;
+  minimapHalf: number;
+  minimapHeroX: number;
+  minimapHeroZ: number;
+  minimapDots: MinimapDot[];
   questStage: QuestStage;
   objectiveText: string;
   compassLabel: string;
@@ -299,6 +318,7 @@ export class BladeBuddyGame {
   private hero: HeroRig;
   private heroAuraRing!: THREE.Mesh;
   private dragonRig = new DragonBossRig();
+  private golemRigs = [new GolemTitanRig(1.2), new GolemTitanRig(1.0)];
 
   // Instanced pools: 3 distinct enemy visual silhouettes!
   private slimeMesh!: THREE.InstancedMesh;
@@ -354,7 +374,13 @@ export class BladeBuddyGame {
 
   // State
   private runState: RunState = 'playing';
-  private area: 'exterior' | 'castle' = 'exterior';
+  private area: WorldArea = 'exterior';
+  private spireFloor = 1;
+  private spireKillsLeft = 0;
+  private activeOutpostName = '';
+  private activeOutpostPct = 0;
+  private riverSplashTick = 0;
+  private golemSlamTimer = 0;
   private questStage: QuestStage = 'meadow_waves';
   private currentZone: ZoneDef = ZONES[0]!;
 
@@ -498,6 +524,10 @@ export class BladeBuddyGame {
 
     this.dragonRig.root.visible = false;
     this.scene.add(this.dragonRig.root);
+    for (const gr of this.golemRigs) {
+      gr.root.visible = false;
+      this.scene.add(gr.root);
+    }
 
     this.initInstancedPools();
     this.initDataPools();
@@ -553,9 +583,9 @@ export class BladeBuddyGame {
     this.slimeOutlineMesh.frustumCulled = false;
     this.scene.add(this.slimeMesh, this.slimeOutlineMesh);
 
-    // 1B. Armored Knights / Boulders / Golems
+    // 1B. Armored Knights & Stone Boulders (with Poster Golem Purple Eyes!)
     const armorGeo = new THREE.BoxGeometry(1.55, 1.75, 1.35);
-    this.armorMesh = new THREE.InstancedMesh(armorGeo, new THREE.MeshLambertMaterial({ map: createSlimeFaceTexture('#E2E8F0', true) }), SIM_CONFIG.maxEnemies);
+    this.armorMesh = new THREE.InstancedMesh(armorGeo, new THREE.MeshLambertMaterial({ map: createGolemFaceTexture() }), SIM_CONFIG.maxEnemies);
     this.armorOutlineMesh = new THREE.InstancedMesh(armorGeo, outlineMat, SIM_CONFIG.maxEnemies);
     this.armorMesh.frustumCulled = false;
     this.armorOutlineMesh.frustumCulled = false;
@@ -833,14 +863,19 @@ export class BladeBuddyGame {
     this.heroX = 0;
     this.heroY = 0;
     this.heroVy = 0;
-    this.heroZ = 13;
+    this.heroZ = 42;
     this.prevHeroX = 0;
-    this.prevHeroZ = 13;
+    this.prevHeroZ = 42;
     this.heroYaw = Math.PI;
     this.camYaw = 0;
     this.heroMoveRatio = 0;
     this.momentum = 0;
     this.momentumGraceTimer = 0;
+    this.spireFloor = 1;
+    this.spireKillsLeft = 0;
+    this.activeOutpostName = '';
+    this.activeOutpostPct = 0;
+    this.golemSlamTimer = 0;
 
     this.perkStacks.clear();
     this.perkChoices = [];
@@ -878,6 +913,7 @@ export class BladeBuddyGame {
     this.dragonActive = false;
     this.dragonSlainThisRun = false;
     this.dragonRig.root.visible = false;
+    for (const gr of this.golemRigs) gr.root.visible = false;
     this.foodBuffTimer = 0;
     this.foodBuffDmg = 0;
     this.foodBuffSpd = 0;
@@ -909,12 +945,14 @@ export class BladeBuddyGame {
 
     this.applyEquippedLook();
 
-    // Populate Meadow & Castle Bridge!
-    for (let i = 0; i < 8; i++) {
-      this.spawnEnemy(i % 4 === 0 ? 'drake' : i % 3 === 0 ? 'knight' : 'gloop', (i - 3.5) * 4.2, -5 - (i % 3) * 4.2);
+    // Populate Big Open World: Highway, Crystal Woods, River Canyon & Wild Poster Golems!
+    for (let i = 0; i < 10; i++) {
+      this.spawnEnemy(i % 4 === 0 ? 'drake' : i % 3 === 0 ? 'knight' : 'gloop', (i - 4.5) * 6, 8 - (i % 3) * 10);
     }
+    this.spawnEnemy('golem', -42, 4);
+    this.spawnEnemy('golem', 44, -22);
 
-    this.showToast(`${this.currentZone.name.toUpperCase()}`, 'Explore Shrines, TNT Barrels & enter the Open Castle Gate anytime!');
+    this.showToast(`${this.currentZone.name.toUpperCase()}`, 'Explore Outposts, River Canyon, Crystal Woods, Castle & Endless Sky Spire!');
     this.runState = 'playing';
     crazyGames.gameplayStart();
     this.syncCameraImmediate();
@@ -977,19 +1015,138 @@ export class BladeBuddyGame {
     audioSystem.playPortalWhoosh();
     this.dragonRig.root.visible = false;
     this.dragonActive = false;
+    for (const gr of this.golemRigs) gr.root.visible = false;
     for (const e of this.enemies) e.active = false;
     for (const ep of this.enemyProjs) ep.active = false;
     for (const m of this.meteors) m.active = false;
     this.heroX = 0;
-    this.heroZ = -24;
+    this.heroZ = -60;
     this.prevHeroX = 0;
-    this.prevHeroZ = -24;
+    this.prevHeroZ = -60;
     this.syncCameraImmediate();
     this.emitHud();
   }
 
+  public enterSpireFloor(floor: number): void {
+    this.area = 'spire';
+    this.spireFloor = Math.max(1, floor);
+    this.world.setArea('spire');
+    this.world.applySpireTheme(this.spireFloor);
+    this.world.resetSpireProps();
+    audioSystem.playPortalWhoosh();
+
+    for (const e of this.enemies) e.active = false;
+    for (const p of this.projectiles) p.active = false;
+    for (const ep of this.enemyProjs) ep.active = false;
+    for (const c of this.coins) c.active = false;
+    for (const m of this.meteors) m.active = false;
+    for (const gr of this.golemRigs) gr.root.visible = false;
+    this.dragonActive = false;
+    this.dragonRig.root.visible = false;
+
+    this.heroX = 0;
+    this.heroY = 0;
+    this.heroVy = 0;
+    this.heroZ = 16;
+    this.prevHeroX = 0;
+    this.prevHeroZ = 16;
+    this.heroYaw = Math.PI;
+    this.syncCameraImmediate();
+
+    const save = saveSystem.get();
+    if (this.spireFloor > save.bestSpireFloor) {
+      save.bestSpireFloor = this.spireFloor;
+      saveSystem.saveNow();
+    }
+
+    const theme = SPIRE_THEMES[(this.spireFloor - 1) % SPIRE_THEMES.length]!;
+    const count = Math.min(26, 7 + this.spireFloor * 2);
+    const scale = 1 + (this.spireFloor - 1) * 0.22;
+    this.spireKillsLeft = count;
+
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2;
+      const dist = 10 + (i % 3) * 5;
+      const kind = this.pickWaveEnemyType();
+      this.spawnEnemy(kind, Math.cos(a) * dist, -6 + Math.sin(a) * dist, scale);
+    }
+
+    // Every 2nd floor spawns a Golem Titan or Sky Dragon Boss!
+    if (this.spireFloor % 2 === 0 || this.spireFloor >= 3) {
+      if (theme.bossKind === 'dragon') {
+        this.dragonActive = true;
+        this.dragonX = 0;
+        this.dragonZ = -14;
+        this.dragonMaxHp = Math.round(1200 * scale);
+        this.dragonHp = this.dragonMaxHp;
+        this.dragonFlash = 0;
+        this.dragonAttackTimer = 1.6;
+        this.dragonMeteorTimer = 3.8;
+        this.dragonPhase = 1;
+        this.dragonRoarTimer = 1.0;
+        this.dragonRig.setColors(0x8b5cf6, 0xffd23f);
+        this.dragonRig.root.position.set(this.dragonX, 0, this.dragonZ);
+        this.dragonRig.root.visible = true;
+        audioSystem.playBossRoar();
+      } else {
+        this.spireKillsLeft += 1;
+        this.spawnEnemy('golem', 0, -14, scale);
+        audioSystem.playBossRoar();
+      }
+    }
+
+    this.runState = 'playing';
+    crazyGames.gameplayStart();
+    this.showToast(`SKY SPIRE FLOOR ${this.spireFloor}`, `${theme.name} • Clear floor to Climb Higher!`);
+    this.emitHud();
+  }
+
+  public climbNextSpireFloor(): void {
+    this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.35));
+    this.enterSpireFloor(this.spireFloor + 1);
+  }
+
+  public cashOutSpire(): void {
+    const save = saveSystem.get();
+    const bonusCoins = this.spireFloor * 140;
+    const bonusGems = this.spireFloor * 4;
+    save.coins += bonusCoins;
+    save.gems += bonusGems;
+    save.spinTickets += 1;
+    if (this.spireFloor > save.bestSpireFloor) save.bestSpireFloor = this.spireFloor;
+    saveSystem.saveNow();
+
+    this.area = 'exterior';
+    this.world.setArea('exterior');
+    this.dragonRig.root.visible = false;
+    this.dragonActive = false;
+    for (const gr of this.golemRigs) gr.root.visible = false;
+    for (const e of this.enemies) e.active = false;
+    for (const ep of this.enemyProjs) ep.active = false;
+    for (const m of this.meteors) m.active = false;
+
+    this.heroX = 0;
+    this.heroZ = 34;
+    this.prevHeroX = 0;
+    this.prevHeroZ = 34;
+    this.runState = 'playing';
+    crazyGames.gameplayStart();
+    crazyGames.happytime();
+    audioSystem.playFever();
+    this.syncCameraImmediate();
+    this.showToast(`CASHED OUT FLOOR ${this.spireFloor}!`, `+${bonusCoins} Coins, +${bonusGems} Gems & +1 Spin Ticket!`);
+    this.emitHud();
+  }
+
   public togglePause(force?: boolean): void {
-    if (this.runState === 'gameover' || this.runState === 'victory' || this.runState === 'levelup') return;
+    if (
+      this.runState === 'gameover' ||
+      this.runState === 'victory' ||
+      this.runState === 'levelup' ||
+      this.runState === 'spire_choice'
+    ) {
+      return;
+    }
     const nextPause = force !== undefined ? force : this.runState === 'playing';
     if (nextPause && this.runState === 'playing') {
       this.runState = 'paused';
@@ -1225,7 +1382,7 @@ export class BladeBuddyGame {
           this.hitEnemy(e, dmg, true, dx, dz);
         }
       }
-      if (this.area === 'castle' && this.dragonActive && Math.hypot(this.dragonX - this.heroX, this.dragonZ - this.heroZ) <= radius + 2.5) {
+      if ((this.area === 'castle' || this.area === 'spire') && this.dragonActive && Math.hypot(this.dragonX - this.heroX, this.dragonZ - this.heroZ) <= radius + 2.5) {
         this.damageDragon(dmg, true);
       }
       for (const prop of this.world.props) {
@@ -1260,6 +1417,22 @@ export class BladeBuddyGame {
       SIM_CONFIG.hero.baseSpeed *
       (1 + forgeSpeed + swiftPerk + charDef.speedBonus + pupSpeed + this.foodBuffSpd + feverSpd + furySpd + this.momentum * 0.15);
 
+    // River wading splash on East side (unless crossing on wooden bridges or leaping!)
+    const inRiver =
+      this.area === 'exterior' &&
+      this.heroY < 0.25 &&
+      Math.abs(this.heroX - 28) < 3.6 &&
+      Math.abs(this.heroZ - 8) > 2.8 &&
+      Math.abs(this.heroZ + 24) > 2.8;
+    const riverMult = inRiver && this.dashTimer <= 0 ? 0.62 : 1.0;
+    if (inRiver) {
+      this.riverSplashTick -= dt;
+      if (this.riverSplashTick <= 0) {
+        this.riverSplashTick = 0.22;
+        this.spawnPopParticles(this.heroX, 0.3, this.heroZ, TOKENS.hex.cyan, 4);
+      }
+    }
+
     if (this.dashTimer > 0) {
       this.dashTimer = Math.max(0, this.dashTimer - dt);
       const dSpd = totalSpeed * SIM_CONFIG.hero.dashSpeedMult;
@@ -1270,7 +1443,6 @@ export class BladeBuddyGame {
       this.momentum = 1;
       this.momentumGraceTimer = SIM_CONFIG.hero.momentumFadeSec;
 
-      // Dash damages enemies & smashes barrels/crates!
       for (const e of this.enemies) {
         if (!e.active || e.contactCooldown > 0) continue;
         if (Math.hypot(e.x - this.heroX, e.z - this.heroZ) < e.radius + 1.25) {
@@ -1290,8 +1462,8 @@ export class BladeBuddyGame {
       const wx = move.pointerSteerActive ? moveX : moveX * cos + moveZ * sin;
       const wz = move.pointerSteerActive ? moveZ : -moveX * sin + moveZ * cos;
 
-      this.heroX += wx * totalSpeed * dt;
-      this.heroZ += wz * totalSpeed * dt;
+      this.heroX += wx * totalSpeed * riverMult * dt;
+      this.heroZ += wz * totalSpeed * riverMult * dt;
 
       const targetYaw = Math.atan2(wx, wz);
       let diff = targetYaw - this.heroYaw;
@@ -1311,24 +1483,39 @@ export class BladeBuddyGame {
       }
     }
 
-    // Clamp Area Bounds & Seamless Castle Entry / Exit Anytime!
+    // Clamp Massive World Bounds & Seamless Portals (Open Castle + Endless Sky Spire!)
     if (this.area === 'exterior') {
-      this.heroX = Math.max(-25, Math.min(25, this.heroX));
-      this.heroZ = Math.max(-33, Math.min(24, this.heroZ));
-      if (this.heroZ <= -29.2 && Math.abs(this.heroX) < 4.5) {
+      this.heroX = Math.max(-72, Math.min(72, this.heroX));
+      this.heroZ = Math.max(-71, Math.min(62, this.heroZ));
+      if (this.heroZ <= -67.2 && Math.abs(this.heroX) < 5.0) {
         this.enterCastleInterior();
         return;
       }
-    } else {
+      if (Math.hypot(this.heroX, this.heroZ - 28) < 2.5) {
+        this.enterSpireFloor(1);
+        return;
+      }
+    } else if (this.area === 'castle') {
       this.heroX = Math.max(-30, Math.min(30, this.heroX));
       this.heroZ = Math.max(-25, Math.min(24, this.heroZ));
       if (this.heroZ >= 20.2 && Math.abs(this.heroX) < 3.4) {
         this.exitCastleToMeadow();
         return;
       }
+      if (Math.hypot(this.heroX - 16, this.heroZ + 22) < 2.6) {
+        this.enterSpireFloor(1);
+        return;
+      }
+    } else {
+      this.heroX = Math.max(-24, Math.min(24, this.heroX));
+      this.heroZ = Math.max(-24, Math.min(24, this.heroZ));
+      if (this.heroZ >= 20.2 && Math.abs(this.heroX) < 3.4) {
+        this.cashOutSpire();
+        return;
+      }
     }
 
-    // Check Interactive World Pads (Boost Pads, Healing Fountains, Shrines, Castle Banquet, Floor Traps)
+    // Check Interactive World Pads (Boost Pads, Healing Fountains, Shrines, Outposts, Floor Traps)
     this.updateWorldInteractions(dt, charDef, skDef, wep);
 
     // Orbiting Guard Blades
@@ -1356,8 +1543,8 @@ export class BladeBuddyGame {
       }
     }
 
-    // Auto-throw blades (disabled only on Safe Plaza Gold Circle)
-    const inSafePlaza = this.area === 'exterior' && Math.hypot(this.heroX, this.heroZ - 13) < 6.0;
+    // Auto-throw blades (disabled only on Boomtown Safe Plaza Gold Circle)
+    const inSafePlaza = this.area === 'exterior' && Math.hypot(this.heroX, this.heroZ - 42) < 8.4;
     const fireForge = (save.forgeLevels['fireRate'] ?? 0) * 0.1;
     const quickPerk = (this.perkStacks.get('quick_hands') ?? 0) * 0.22;
     const feverFire = this.feverTimer > 0 ? 0.45 : 0;
@@ -1451,19 +1638,18 @@ export class BladeBuddyGame {
           this.spawnTimer = Math.max(0.45, 1.05 - this.waveNumber * 0.12);
           let activeEnemies = 0;
           for (const e of this.enemies) if (e.active) activeEnemies++;
-          if (activeEnemies < 22) {
+          if (activeEnemies < 24) {
             this.spawnEnemy(this.pickWaveEnemyType());
           }
         }
       }
-      // Periodic Golden Loot Pinata Surprise!
       this.pinataTimer -= dt;
       if (this.pinataTimer <= 0) {
         this.pinataTimer = 24;
-        this.spawnEnemy('pinata', (Math.random() - 0.5) * 18, -10 + (Math.random() - 0.5) * 8);
+        this.spawnEnemy('pinata', Math.max(-64, Math.min(64, this.heroX + (Math.random() - 0.5) * 18)), Math.max(-60, Math.min(20, this.heroZ - 8)));
         this.showToast('LOOT PINATA!', 'Chase down the Golden Pinata for Gems & Pie!');
       }
-    } else {
+    } else if (this.area === 'castle') {
       if (this.dragonActive) {
         this.updateDragonBoss(dt);
       } else {
@@ -1475,6 +1661,27 @@ export class BladeBuddyGame {
           if (count < 6) {
             this.spawnEnemy(Math.random() < 0.5 ? 'knight' : 'drake', (Math.random() - 0.5) * 18, -14);
           }
+        }
+      }
+    } else if (this.area === 'spire') {
+      if (this.dragonActive) {
+        this.updateDragonBoss(dt);
+      }
+    }
+
+    // Update Articulated 3D Golem Titan Slam Attacks!
+    this.golemSlamTimer = Math.max(0, this.golemSlamTimer - dt);
+    for (const e of this.enemies) {
+      if (!e.active || e.kind !== 'golem') continue;
+      e.dashTimer -= dt;
+      if (e.dashTimer <= 0 && Math.hypot(e.x - this.heroX, e.z - this.heroZ) < 6.8) {
+        e.dashTimer = 3.6;
+        this.golemSlamTimer = 0.45;
+        audioSystem.playExplosion();
+        this.spawnShockwave(e.x, e.z, 5.2, 0xd946ef);
+        this.triggerCameraPunch(0.14, 0.22);
+        if (this.dashTimer <= 0 && this.heroY < 0.8) {
+          this.damageHero(22);
         }
       }
     }
@@ -1511,7 +1718,7 @@ export class BladeBuddyGame {
         continue;
       }
 
-      if (this.area === 'castle' && this.dragonActive) {
+      if ((this.area === 'castle' || this.area === 'spire') && this.dragonActive) {
         const ddx = this.dragonX - p.x;
         const ddz = this.dragonZ - p.z;
         if (ddx * ddx + ddz * ddz <= 3.3 * 3.3 && !p.hitIds.has(-999)) {
@@ -1645,11 +1852,11 @@ export class BladeBuddyGame {
 
       if (this.area === 'exterior') {
         const pdx = e.x;
-        const pdz = e.z - 13;
+        const pdz = e.z - 42;
         const pDist = Math.hypot(pdx, pdz) || 1;
-        if (pDist < 6.8) {
-          e.x = (pdx / pDist) * 6.8;
-          e.z = 13 + (pdz / pDist) * 6.8;
+        if (pDist < 8.8) {
+          e.x = (pdx / pDist) * 8.8;
+          e.z = 42 + (pdz / pDist) * 8.8;
         }
       }
     }
@@ -1869,7 +2076,38 @@ export class BladeBuddyGame {
       }
     }
 
-    // 4. Castle Banquet Table Auto-Feast!
+    // 4. Open World Capturable Outposts!
+    this.activeOutpostName = '';
+    this.activeOutpostPct = 0;
+    if (this.area === 'exterior') {
+      const save = saveSystem.get();
+      for (const op of this.world.outposts) {
+        if (op.captured) continue;
+        if (Math.hypot(this.heroX - op.x, this.heroZ - op.z) < 5.0) {
+          op.progress = Math.min(1, op.progress + dt / 3.0);
+          op.flagMesh.position.y = 1.6 + op.progress * 3.8;
+          this.activeOutpostName = op.name;
+          this.activeOutpostPct = op.progress;
+          if (op.progress >= 1) {
+            op.captured = true;
+            op.ringMat.color.setHex(TOKENS.hex.rewardGold);
+            op.beamMesh.visible = true;
+            save.coins += op.rewardCoins;
+            save.gems += op.rewardGems;
+            save.spinTickets += 1;
+            save.capturedOutpostsLifetime += 1;
+            saveSystem.saveNow();
+            audioSystem.playFever();
+            this.spawnShockwave(op.x, op.z, 7.5, TOKENS.hex.rewardGold);
+            this.spawnCoinBurst(op.x, op.z, 120, 6);
+            this.showToast(`${op.name.toUpperCase()} LIBERATED!`, `+${op.rewardCoins} Coins, +${op.rewardGems} Gems & +1 Spin Ticket!`);
+          }
+          break;
+        }
+      }
+    }
+
+    // 5. Castle Banquet Table Auto-Feast!
     if (this.area === 'castle' && this.banquetCooldown <= 0) {
       if (Math.abs(this.heroX + 23) < 3.8 && Math.abs(this.heroZ) < 7.5) {
         this.banquetCooldown = 11;
@@ -1987,7 +2225,6 @@ export class BladeBuddyGame {
 
     if (this.dragonHp <= 0) {
       this.dragonActive = false;
-      this.dragonSlainThisRun = true;
       this.dragonRig.root.visible = false;
       for (const m of this.meteors) m.active = false;
       audioSystem.playBossRoar();
@@ -2002,6 +2239,14 @@ export class BladeBuddyGame {
       save.coins += 350;
       save.spinTickets += 1;
       this.progressBounty('dragon', 1);
+
+      if (this.area === 'spire') {
+        saveSystem.saveNow();
+        this.checkSpireFloorClear();
+        return;
+      }
+
+      this.dragonSlainThisRun = true;
       if (this.currentZone.id === 'meadow' && !save.unlockedZones.includes('sugar')) {
         save.unlockedZones.push('sugar');
       } else if (this.currentZone.id === 'sugar' && !save.unlockedZones.includes('lava')) {
@@ -2019,13 +2264,27 @@ export class BladeBuddyGame {
     }
   }
 
+  private checkSpireFloorClear(): void {
+    if (this.area !== 'spire' || this.dragonActive) return;
+    let remaining = 0;
+    for (const e of this.enemies) if (e.active) remaining++;
+    this.spireKillsLeft = remaining;
+    if (remaining <= 0 && this.runState === 'playing') {
+      audioSystem.playLevelUp();
+      crazyGames.happytime();
+      this.runState = 'spire_choice';
+      crazyGames.gameplayStop();
+      this.emitHud();
+    }
+  }
+
   private damageProp(
-    prop: { active: boolean; isChest: boolean; isTnt: boolean; x: number; z: number; hp: number; mesh: THREE.Group },
+    prop: { active: boolean; isChest: boolean; isTnt: boolean; isCrystal: boolean; x: number; z: number; hp: number; mesh: THREE.Group },
     dmg: number
   ): void {
     prop.hp -= dmg;
     audioSystem.playCrateSmash();
-    this.spawnPopParticles(prop.x, 1.0, prop.z, prop.isTnt ? TOKENS.hex.bannerRed : prop.isChest ? TOKENS.hex.rewardGold : TOKENS.hex.wood, 8);
+    this.spawnPopParticles(prop.x, 1.0, prop.z, prop.isTnt ? TOKENS.hex.bannerRed : prop.isCrystal ? TOKENS.hex.cyan : prop.isChest ? TOKENS.hex.rewardGold : TOKENS.hex.wood, 8);
     if (prop.hp <= 0) {
       prop.active = false;
       prop.mesh.visible = false;
@@ -2047,7 +2306,7 @@ export class BladeBuddyGame {
             this.hitEnemy(e, 140, true, dx, dz);
           }
         }
-        if (this.area === 'castle' && this.dragonActive && Math.hypot(this.dragonX - prop.x, this.dragonZ - prop.z) <= 7.5) {
+        if ((this.area === 'castle' || this.area === 'spire') && this.dragonActive && Math.hypot(this.dragonX - prop.x, this.dragonZ - prop.z) <= 7.5) {
           this.damageDragon(180, true);
         }
         for (const other of this.world.props) {
@@ -2059,12 +2318,13 @@ export class BladeBuddyGame {
         return;
       }
 
-      this.spawnCoinBurst(prop.x, prop.z, prop.isChest ? 105 : 40, prop.isChest ? 5 : 3);
-      if (prop.isChest) {
-        saveSystem.get().gems += 3;
-        this.progressBounty('chest', 1);
+      this.spawnCoinBurst(prop.x, prop.z, prop.isChest ? 105 : prop.isCrystal ? 65 : 40, prop.isChest ? 5 : 3);
+      if (prop.isChest || prop.isCrystal) {
+        const gems = prop.isChest ? 3 : 2;
+        saveSystem.get().gems += gems;
+        if (prop.isChest) this.progressBounty('chest', 1);
         this.spawnFoodDrop(prop.x, prop.z, Math.random() < 0.5 ? 'pie' : 'drumstick');
-        this.spawnDamagePop(prop.x, 2.2, prop.z, '+3 GEMS!', true);
+        this.spawnDamagePop(prop.x, 2.2, prop.z, `+${gems} GEMS!`, true);
       } else {
         this.spawnFoodDrop(prop.x, prop.z, Math.random() < 0.35 ? 'drumstick' : 'apple');
       }
@@ -2182,7 +2442,7 @@ export class BladeBuddyGame {
     let best: { x: number; z: number } | null = null;
     let bestDistSq = maxRange * maxRange;
 
-    if (this.area === 'castle' && this.dragonActive) {
+    if ((this.area === 'castle' || this.area === 'spire') && this.dragonActive) {
       const dx = this.dragonX - this.heroX;
       const dz = this.dragonZ - this.heroZ;
       const dSq = dx * dx + dz * dz;
@@ -2221,19 +2481,19 @@ export class BladeBuddyGame {
     return best;
   }
 
-  private spawnEnemy(kind: EnemyTypeId, customX?: number, customZ?: number): void {
+  private spawnEnemy(kind: EnemyTypeId, customX?: number, customZ?: number, extraScale = 1): void {
     const slot = this.enemies.find((e) => !e.active);
     if (!slot) return;
     const stats = ENEMY_STATS[kind];
-    const zoneScale = this.currentZone.id === 'lava' ? 2.0 : this.currentZone.id === 'sugar' ? 1.45 : 1.0;
+    const zoneScale = (this.currentZone.id === 'lava' ? 2.0 : this.currentZone.id === 'sugar' ? 1.45 : 1.0) * extraScale;
 
     let x = customX;
     let z = customZ;
     if (x === undefined || z === undefined) {
       const a = Math.random() * Math.PI * 2;
-      const dist = 14 + Math.random() * 8;
-      x = Math.max(-23, Math.min(23, this.heroX + Math.cos(a) * dist));
-      z = Math.max(-26, Math.min(4, this.heroZ + Math.sin(a) * dist));
+      const dist = 16 + Math.random() * 10;
+      x = Math.max(-68, Math.min(68, this.heroX + Math.cos(a) * dist));
+      z = Math.max(-62, Math.min(28, this.heroZ + Math.sin(a) * dist));
     }
 
     slot.active = true;
@@ -2364,10 +2624,12 @@ export class BladeBuddyGame {
         this.spawnEnemy('sprout', e.x + 1.0, e.z);
       }
 
-      if (e.kind === 'golem') {
+      if (this.area === 'spire') {
+        this.checkSpireFloorClear();
+      } else if (e.kind === 'golem') {
         this.questStage = 'enter_castle';
         audioSystem.playPortalWhoosh();
-        this.showToast('GATEKEEPER DEFEATED!', 'Run north into the glowing Castle Gate to slay the Dragon!');
+        this.showToast('STONE TITAN DEFEATED!', 'Storm into the Open Castle Gate or Sky Spire!');
       } else if (this.questStage === 'meadow_waves' && this.waveKills >= this.waveGoal) {
         if (this.waveNumber < this.currentZone.wavesBeforeCastle) {
           this.waveNumber += 1;
@@ -2376,9 +2638,9 @@ export class BladeBuddyGame {
           this.showToast(`WAVE ${this.waveNumber}!`, 'Knights & Monsters surge forward!');
         } else {
           this.questStage = 'gatekeeper';
-          this.spawnEnemy('golem', 0, -19);
+          this.spawnEnemy('golem', 0, -56);
           audioSystem.playBossRoar();
-          this.showToast(`${this.currentZone.golemName.toUpperCase()}!`, 'Crush the Titan or storm straight into the Castle!');
+          this.showToast(`${this.currentZone.golemName.toUpperCase()}!`, 'A towering Stone Golem guards the Castle Road!');
         }
       }
     }
@@ -2548,7 +2810,7 @@ export class BladeBuddyGame {
     );
     this.camera.lookAt(this.camTarget);
 
-    this.syncEnemyInstances(alpha);
+    this.syncEnemyInstances(alpha, dt);
     this.syncBladeInstances(alpha);
     this.syncFireballInstances();
     this.syncCoinInstances(alpha);
@@ -2560,16 +2822,30 @@ export class BladeBuddyGame {
     this.renderer.render(this.scene, this.camera);
   }
 
-  private syncEnemyInstances(alpha: number): void {
+  private syncEnemyInstances(alpha: number, dt: number): void {
     let slimeIdx = 0;
     let armorIdx = 0;
     let flyerIdx = 0;
     let shadowIdx = 0;
+    let golemRigIdx = 0;
+
+    for (const gr of this.golemRigs) gr.root.visible = false;
 
     for (const e of this.enemies) {
       if (!e.active) continue;
       const ex = e.prevX + (e.x - e.prevX) * alpha;
       const ez = e.prevZ + (e.z - e.prevZ) * alpha;
+
+      // Render Iconic Poster 3D Articulated Stone Golems!
+      if (e.kind === 'golem' && golemRigIdx < this.golemRigs.length) {
+        const gr = this.golemRigs[golemRigIdx++]!;
+        gr.root.visible = true;
+        gr.root.position.set(ex, 0, ez);
+        gr.root.rotation.y = e.facingYaw;
+        gr.update(dt, e.flashTimer, this.golemSlamTimer);
+        continue;
+      }
+
       const isArmor = e.kind === 'boulder' || e.kind === 'knight' || e.kind === 'golem';
       const isFlyer = e.kind === 'drake' || e.kind === 'zippy';
 
@@ -2884,8 +3160,11 @@ export class BladeBuddyGame {
   }
 
   private getObjectiveText(): string {
+    if (this.area === 'spire') {
+      return `Sky Spire Floor ${this.spireFloor} • ${this.spireKillsLeft + (this.dragonActive ? 1 : 0)} Left`;
+    }
     if (this.area === 'castle') {
-      return this.dragonActive ? `Slay ${this.currentZone.dragonName}!` : 'Explore Vault & Banquet Hall!';
+      return this.dragonActive ? `Slay ${this.currentZone.dragonName}!` : 'Explore Vault & Sky Spire!';
     }
     if (this.questStage === 'meadow_waves') {
       return `Wave ${this.waveNumber}/${this.currentZone.wavesBeforeCastle} • Defeat ${this.waveKills}/${this.waveGoal}`;
@@ -2893,34 +3172,43 @@ export class BladeBuddyGame {
     if (this.questStage === 'gatekeeper') {
       return `Defeat ${this.currentZone.golemName}!`;
     }
-    return 'Walk north into Open Castle Gate!';
+    return 'Explore Outposts, Castle & Sky Spire!';
   }
 
   private getCompass(): { label: string; angleDeg: number } {
     let tx = 0;
-    let tz = -33;
+    let tz = -69;
     let label = 'CASTLE GATE';
-    if (this.area === 'castle') {
+    if (this.area === 'spire') {
+      if (this.dragonActive) {
+        tx = this.dragonX;
+        tz = this.dragonZ;
+        label = 'SPIRE BOSS';
+      } else {
+        tx = 0;
+        tz = 22;
+        label = 'CASH OUT';
+      }
+    } else if (this.area === 'castle') {
       if (this.dragonActive) {
         tx = this.dragonX;
         tz = this.dragonZ;
         label = 'DRAGON';
       } else {
-        tx = 0;
-        tz = 22;
-        label = 'EXIT PORTAL';
+        tx = 16;
+        tz = -22;
+        label = 'SKY SPIRE';
       }
     } else {
       const golem = this.enemies.find((e) => e.active && e.kind === 'golem');
-      if (golem) {
+      if (golem && Math.hypot(golem.x - this.heroX, golem.z - this.heroZ) < 28) {
         tx = golem.x;
         tz = golem.z;
-        label = 'GATEKEEPER';
+        label = 'STONE GOLEM';
       }
     }
     const dx = tx - this.heroX;
     const dz = tz - this.heroZ;
-    // Rotate relative to camera yaw so arrow points correctly on screen!
     const worldAngle = Math.atan2(dx, -dz);
     const screenAngleDeg = ((worldAngle - this.camYaw) * 180) / Math.PI;
     return { label, angleDeg: screenAngleDeg };
@@ -2942,15 +3230,47 @@ export class BladeBuddyGame {
 
     let nearStation: StationId = 'none';
     if (this.area === 'exterior') {
-      if (Math.hypot(this.heroX + 8.0, this.heroZ - 12.2) < 3.4) nearStation = 'forge';
-      else if (Math.hypot(this.heroX - 8.0, this.heroZ - 12.2) < 3.4) nearStation = 'wardrobe';
-      else if (Math.hypot(this.heroX + 8.0, this.heroZ - 18.4) < 3.4) nearStation = 'bakery';
-      else if (Math.hypot(this.heroX - 8.0, this.heroZ - 18.4) < 3.4) nearStation = 'lucky';
+      if (Math.hypot(this.heroX + 10.2, this.heroZ - 40.5) < 3.6) nearStation = 'forge';
+      else if (Math.hypot(this.heroX - 10.2, this.heroZ - 40.5) < 3.6) nearStation = 'wardrobe';
+      else if (Math.hypot(this.heroX + 10.2, this.heroZ - 47.2) < 3.6) nearStation = 'bakery';
+      else if (Math.hypot(this.heroX - 10.2, this.heroZ - 47.2) < 3.6) nearStation = 'lucky';
+    }
+
+    const minimapDots: MinimapDot[] = [];
+    if (this.area === 'exterior') {
+      minimapDots.push({ x: 0, z: -69, color: '#3FE6FF', size: 6 });
+      minimapDots.push({ x: 0, z: 28, color: '#8B5CF6', size: 6 });
+      for (const op of this.world.outposts) {
+        minimapDots.push({ x: op.x, z: op.z, color: op.captured ? '#3DDC5A' : '#FFD23F', size: 5 });
+      }
+      for (const e of this.enemies) {
+        if (!e.active) continue;
+        if (e.kind === 'golem' || e.kind === 'pinata') {
+          minimapDots.push({ x: e.x, z: e.z, color: e.kind === 'golem' ? '#D946EF' : '#FFD23F', size: 5 });
+        }
+      }
+    } else if (this.area === 'castle') {
+      minimapDots.push({ x: 16, z: -22, color: '#8B5CF6', size: 6 });
+      minimapDots.push({ x: 0, z: 22, color: '#3DDC5A', size: 5 });
+      if (this.dragonActive) minimapDots.push({ x: this.dragonX, z: this.dragonZ, color: '#FF4D8D', size: 7 });
+    } else {
+      minimapDots.push({ x: 0, z: 22, color: '#3DDC5A', size: 5 });
+      if (this.dragonActive) minimapDots.push({ x: this.dragonX, z: this.dragonZ, color: '#FF4D8D', size: 7 });
+      if (golem) minimapDots.push({ x: golem.x, z: golem.z, color: '#D946EF', size: 6 });
     }
 
     this.onHudUpdate({
       state: this.runState,
       area: this.area,
+      spireFloor: this.spireFloor,
+      bestSpireFloor: save.bestSpireFloor,
+      spireRemaining: this.spireKillsLeft + (this.dragonActive ? 1 : 0),
+      outpostCapturePct: this.activeOutpostPct,
+      outpostName: this.activeOutpostName,
+      minimapHalf: this.area === 'exterior' ? 74 : this.area === 'castle' ? 34 : 26,
+      minimapHeroX: this.heroX,
+      minimapHeroZ: this.heroZ,
+      minimapDots,
       questStage: this.questStage,
       objectiveText: this.getObjectiveText(),
       compassLabel: compass.label,

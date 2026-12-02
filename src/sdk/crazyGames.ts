@@ -64,7 +64,7 @@ declare global {
   }
 }
 
-const LOCAL_STORAGE_PREFIX = 'halo_siege_';
+const LOCAL_STORAGE_PREFIX = 'blade_buddy_';
 
 class CrazyGamesAdapter {
   private initialized = false;

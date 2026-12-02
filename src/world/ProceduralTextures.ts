@@ -297,3 +297,80 @@ export function createSignTexture(text: string, bgHex: string, textHex: string):
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+export function createGolemFaceTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#94A3B8';
+  ctx.fillRect(0, 0, size, size);
+
+  // Cracked stone brow & jaw
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.moveTo(22, 46);
+  ctx.lineTo(106, 86);
+  ctx.lineTo(150, 86);
+  ctx.lineTo(234, 46);
+  ctx.stroke();
+
+  // Glowing purple eyes!
+  ctx.fillStyle = '#0B0F26';
+  ctx.fillRect(42, 84, 64, 42);
+  ctx.fillRect(150, 84, 64, 42);
+  ctx.fillStyle = '#D946EF';
+  ctx.fillRect(52, 94, 44, 24);
+  ctx.fillRect(160, 94, 44, 24);
+
+  // Chiseled zig-zag jaw
+  ctx.fillStyle = '#0B0F26';
+  ctx.beginPath();
+  ctx.moveTo(46, 178);
+  ctx.lineTo(78, 198);
+  ctx.lineTo(106, 176);
+  ctx.lineTo(150, 176);
+  ctx.lineTo(178, 198);
+  ctx.lineTo(210, 178);
+  ctx.lineTo(210, 222);
+  ctx.lineTo(46, 222);
+  ctx.closePath();
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createWaterTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#2E9BFF';
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#5FD1FF';
+  for (let i = 0; i < 16; i++) {
+    const x = (i * 53) % 210;
+    const y = (i * 37) % 230;
+    ctx.fillRect(x, y, 42, 12);
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  for (let i = 0; i < 10; i++) {
+    const x = (i * 71 + 15) % 210;
+    const y = (i * 49 + 12) % 235;
+    ctx.fillRect(x, y, 24, 6);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 16);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

@@ -1044,3 +1044,54 @@
   .bb-modal-title { font-size: 20px; }
   .bb-grid-cards { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 }
+
+/* Live Open-World Radar Minimap & Outpost Bar */
+.bb-minimap {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  border-radius: 14px;
+  border: 3px solid #0B0F26;
+  background: rgba(20, 27, 58, 0.88);
+  box-shadow: 0 4px 0 #0B0F26, inset 0 2px 0 rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.bb-minimap-river {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  background: rgba(63, 230, 255, 0.35);
+}
+
+.bb-minimap-dot {
+  position: absolute;
+  border-radius: 50%;
+  border: 1.5px solid #0B0F26;
+  transform: translate(-50%, -50%);
+}
+
+.bb-minimap-player {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  border: 2px solid #0B0F26;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+}
+
+.bb-outpost-pill {
+  padding: 6px 14px;
+  border-color: #FFD23F;
+  min-width: min(280px, 60vw);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+@media (max-width: 960px), (max-height: 560px) {
+  .bb-minimap { width: 74px; height: 74px; }
+}

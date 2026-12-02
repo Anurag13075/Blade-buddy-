@@ -571,3 +571,18 @@ export const WHEEL_SLICES: readonly WheelSliceDef[] = [
   { id: 'fury_rush', label: 'FEVER 15s', color: '#FF9F1C', textColor: '#0B0F26' },
   { id: 'coins_mid', label: '220 COINS', color: '#3DDC5A', textColor: '#0B0F26' },
 ];
+
+export const OUTPOST_DEFS = [
+  { id: 'woods', name: 'Crystal Woods Beacon', x: -42, z: 6, colorHex: 0x3fe6ff, rewardCoins: 220, rewardGems: 5 },
+  { id: 'river', name: 'River Bridge Camp', x: 42, z: -24, colorHex: 0xffd23f, rewardCoins: 260, rewardGems: 6 },
+  { id: 'ruins', name: 'Ancient Ruins Gate', x: -42, z: -38, colorHex: 0x8b5cf6, rewardCoins: 300, rewardGems: 8 },
+  { id: 'north', name: 'Citadel Vanguard', x: 16, z: -48, colorHex: 0xff4d8d, rewardCoins: 340, rewardGems: 8 },
+] as const;
+
+export const SPIRE_THEMES = [
+  { name: 'SKY CLOUD CITADEL', floorHex: '#60A5FA', shadeHex: '#3B82F6', skyTop: '#38BDF8', skyBottom: '#E0F2FE', bossKind: 'golem' as const },
+  { name: 'EMERALD STORM TOWER', floorHex: '#4ADE80', shadeHex: '#16A34A', skyTop: '#059669', skyBottom: '#A7F3D0', bossKind: 'dragon' as const },
+  { name: 'CRYSTAL PRISM PEAK', floorHex: '#C084FC', shadeHex: '#9333EA', skyTop: '#6D28D9', skyBottom: '#F3E8FF', bossKind: 'golem' as const },
+  { name: 'MAGMA INFERNO SPIRE', floorHex: '#FB923C', shadeHex: '#EA580C', skyTop: '#DC2626', skyBottom: '#FED7AA', bossKind: 'dragon' as const },
+  { name: 'COSMIC APEX SUMMIT', floorHex: '#334155', shadeHex: '#1E293B', skyTop: '#0F172A', skyBottom: '#4338CA', bossKind: 'dragon' as const },
+] as const;

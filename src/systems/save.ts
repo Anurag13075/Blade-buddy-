@@ -22,6 +22,8 @@ export interface BladeBuddySave {
   bestTimeSec: number;
   ascendCount: number;
   dragonsSlain: number;
+  bestSpireFloor: number;
+  capturedOutpostsLifetime: number;
   spinTickets: number;
   selectedEnchant: EnchantId;
   unlockedEnchants: EnchantId[];
@@ -56,6 +58,8 @@ const DEFAULT_SAVE: BladeBuddySave = {
   bestTimeSec: 0,
   ascendCount: 0,
   dragonsSlain: 0,
+  bestSpireFloor: 0,
+  capturedOutpostsLifetime: 0,
   spinTickets: 2,
   selectedEnchant: 'none',
   unlockedEnchants: ['none'],
