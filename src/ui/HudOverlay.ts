@@ -28,6 +28,7 @@ export interface HudActions {
   onRerollPerk: () => void;
   onDashClick: () => void;
   onSuperClick: () => void;
+  onCycloneClick: () => void;
   onEatFood: () => void;
   onBuyFood: (id: FoodTypeId) => boolean;
   onAppearanceChanged: () => void;
@@ -56,6 +57,10 @@ export class HudOverlay {
   private objTextEl!: HTMLSpanElement;
   private buffPillEl!: HTMLDivElement;
   private buffTextEl!: HTMLSpanElement;
+  private comboPillEl!: HTMLDivElement;
+  private comboTextEl!: HTMLSpanElement;
+  private shrinePillEl!: HTMLDivElement;
+  private shrineTextEl!: HTMLSpanElement;
   private dailyDotEl!: HTMLSpanElement;
 
   private toastEl!: HTMLDivElement;
@@ -69,10 +74,15 @@ export class HudOverlay {
 
   private zoneLabelEl!: HTMLSpanElement;
   private goalTextEl!: HTMLSpanElement;
+  private compassArrowEl!: HTMLSpanElement;
+  private compassLabelEl!: HTMLSpanElement;
   private hpFillEl!: HTMLDivElement;
   private hpNumEl!: HTMLSpanElement;
   private foodCountEl!: HTMLSpanElement;
 
+  private cycloneBtnEl!: HTMLButtonElement;
+  private cycloneSweepEl!: HTMLDivElement;
+  private cycloneTimerEl!: HTMLSpanElement;
   private superBtnEl!: HTMLButtonElement;
   private superSweepEl!: HTMLDivElement;
   private superTimerEl!: HTMLSpanElement;
@@ -151,6 +161,16 @@ export class HudOverlay {
           ${ICONS.hourglass}
           <span class="bb-title-font" style="color:#FFD23F;" data-el="buff-text">0:10 ROAST FEAST</span>
         </div>
+
+        <div class="bb-pill bb-combo-pill bb-hidden" data-el="combo-pill">
+          ${ICONS.flame}
+          <span data-el="combo-text">COMBO x1</span>
+        </div>
+
+        <div class="bb-pill bb-shrine-pill bb-hidden" data-el="shrine-pill">
+          ${ICONS.bolt}
+          <span data-el="shrine-text">FURY SHRINE 0:12</span>
+        </div>
       </div>
 
       <!-- Top-Center: REWARDS / DAILY, Toast Banner & Boss HP -->
@@ -182,18 +202,23 @@ export class HudOverlay {
         </div>
       </div>
 
-      <!-- Top-Right: Zone Pill, Settings Cog, Reach Castle Goal -->
+      <!-- Top-Right: Zone Pill, Pause, Settings Cog, Reach Castle Goal & Compass -->
       <div class="bb-top-right bb-interactive">
         <div class="bb-top-right-row">
           <button type="button" class="bb-pill bb-zone-btn" data-open="zones">
             ${ICONS.pin}
             <span data-el="zone-label">World 1-1</span>
           </button>
+          <button type="button" class="bb-sq-btn" data-el="pause-btn" title="Pause">${ICONS.pause}</button>
           <button type="button" class="bb-sq-btn" data-open="settings" title="Settings">${ICONS.cog}</button>
         </div>
         <div class="bb-pill bb-castle-goal">
           ${ICONS.star}
-          <span data-el="goal-text">Reach the castle!</span>
+          <span data-el="goal-text">Enter Castle Anytime!</span>
+        </div>
+        <div class="bb-pill bb-compass-pill">
+          <span class="bb-compass-arrow" data-el="compass-arrow">${ICONS.compass}</span>
+          <span data-el="compass-label">CASTLE GATE</span>
         </div>
       </div>
 
@@ -241,12 +266,17 @@ export class HudOverlay {
       <!-- Bottom-Center: Controls Hint Pill -->
       <div style="grid-column:2;grid-row:3;justify-self:center;align-self:end;pointer-events:none;">
         <div class="bb-pill" data-el="hint-pill" style="padding:6px 14px;font-size:14px;color:#FFD23F;">
-          WASD / Hold Click to Move • SPACE Dash • E Super • H Eat Food
+          WASD Move • SPACE Dash • Q Spin • E Super • H Eat Food
         </div>
       </div>
 
-      <!-- Bottom-Right: Super [E] & Dash [SPACE] -->
+      <!-- Bottom-Right: Cyclone [Q], Super [E] & Dash [SPACE] -->
       <div class="bb-bottom-right bb-interactive">
+        <button type="button" class="bb-ability-circle cyclone ready" data-el="cyclone-btn" title="Blade Cyclone Spin (Q)">
+          <div class="bb-cd-sweep" data-el="cyclone-sweep"></div>
+          <div class="bb-ability-icon">${ICONS.cyclone}</div>
+          <span class="bb-ability-timer" data-el="cyclone-timer">Q</span>
+        </button>
         <button type="button" class="bb-ability-circle super ready" data-el="super-btn" title="Super Throw (E)">
           <div class="bb-cd-sweep" data-el="super-sweep"></div>
           <div class="bb-ability-icon">${ICONS.shuriken}</div>
@@ -282,6 +312,10 @@ export class HudOverlay {
     this.objTextEl = q('obj-text');
     this.buffPillEl = q('buff-pill');
     this.buffTextEl = q('buff-text');
+    this.comboPillEl = q('combo-pill');
+    this.comboTextEl = q('combo-text');
+    this.shrinePillEl = q('shrine-pill');
+    this.shrineTextEl = q('shrine-text');
     this.dailyDotEl = q('daily-dot');
 
     this.toastEl = q('toast');
@@ -294,10 +328,15 @@ export class HudOverlay {
     this.bossNumEl = q('boss-num');
     this.zoneLabelEl = q('zone-label');
     this.goalTextEl = q('goal-text');
+    this.compassArrowEl = q('compass-arrow');
+    this.compassLabelEl = q('compass-label');
     this.hpFillEl = q('hp-fill');
     this.hpNumEl = q('hp-num');
     this.foodCountEl = q('food-count');
 
+    this.cycloneBtnEl = q('cyclone-btn');
+    this.cycloneSweepEl = q('cyclone-sweep');
+    this.cycloneTimerEl = q('cyclone-timer');
     this.superBtnEl = q('super-btn');
     this.superSweepEl = q('super-sweep');
     this.superTimerEl = q('super-timer');
@@ -319,6 +358,17 @@ export class HudOverlay {
     q<HTMLButtonElement>('eat-btn').addEventListener('click', () => {
       audioSystem.unlock();
       this.actions.onEatFood();
+    });
+
+    q<HTMLButtonElement>('pause-btn').addEventListener('click', () => {
+      audioSystem.unlock();
+      audioSystem.playUiClick();
+      this.actions.onPauseToggle();
+    });
+
+    this.cycloneBtnEl.addEventListener('click', () => {
+      audioSystem.unlock();
+      this.actions.onCycloneClick();
     });
 
     this.superBtnEl.addEventListener('click', () => {
@@ -408,11 +458,32 @@ export class HudOverlay {
     this.dailyDotEl.classList.toggle('bb-hidden', !saveSystem.canClaimDaily());
     this.zoneLabelEl.textContent = snap.area === 'castle' ? 'Castle Hall' : snap.zone.worldCode;
     this.goalTextEl.textContent =
-      snap.questStage === 'dragon_boss'
-        ? 'Slay the Dragon!'
-        : snap.questStage === 'enter_castle'
-          ? 'Enter Castle Gate!'
-          : 'Reach the castle!';
+      snap.area === 'castle'
+        ? snap.bossActive
+          ? 'Slay the Dragon!'
+          : 'Vault & Banquet Open!'
+        : 'Enter Castle Anytime!';
+
+    this.compassArrowEl.style.transform = `rotate(${snap.compassAngleDeg.toFixed(1)}deg)`;
+    this.compassLabelEl.textContent = snap.compassLabel;
+
+    if (snap.comboCount >= 2 || snap.feverRemaining > 0) {
+      this.comboPillEl.classList.remove('bb-hidden');
+      this.comboPillEl.classList.toggle('fever', snap.feverRemaining > 0);
+      this.comboTextEl.textContent =
+        snap.feverRemaining > 0
+          ? `FEVER! 0:${String(Math.ceil(snap.feverRemaining)).padStart(2, '0')} (x${snap.comboCount})`
+          : `COMBO x${snap.comboCount}`;
+    } else {
+      this.comboPillEl.classList.add('bb-hidden');
+    }
+
+    if (snap.shrineBuffRemaining > 0) {
+      this.shrinePillEl.classList.remove('bb-hidden');
+      this.shrineTextEl.textContent = `${snap.shrineBuffLabel} 0:${String(Math.ceil(snap.shrineBuffRemaining)).padStart(2, '0')}`;
+    } else {
+      this.shrinePillEl.classList.add('bb-hidden');
+    }
 
     if (snap.foodBuffRemaining > 0) {
       this.buffPillEl.classList.remove('bb-hidden');
@@ -446,6 +517,7 @@ export class HudOverlay {
     const totalFood = (snap.foodBag.apple ?? 0) + (snap.foodBag.drumstick ?? 0) + (snap.foodBag.pie ?? 0);
     this.foodCountEl.textContent = `${totalFood}`;
 
+    this.updateAbilityCircle(this.cycloneBtnEl, this.cycloneSweepEl, this.cycloneTimerEl, snap.cycloneCdRemaining, snap.cycloneCdMax, 'Q');
     this.updateAbilityCircle(this.superBtnEl, this.superSweepEl, this.superTimerEl, snap.superCdRemaining, snap.superCdMax, 'E');
     this.updateAbilityCircle(this.dashBtnEl, this.dashSweepEl, this.dashTimerEl, snap.dashCdRemaining, snap.dashCdMax, 'SPACE');
 

@@ -54,6 +54,8 @@ export interface HudSnapshot {
   area: 'exterior' | 'castle';
   questStage: QuestStage;
   objectiveText: string;
+  compassLabel: string;
+  compassAngleDeg: number;
   toastTitle: string;
   toastBody: string;
   hp: number;
@@ -66,6 +68,10 @@ export interface HudSnapshot {
   foodBag: Record<FoodTypeId, number>;
   foodBuffRemaining: number;
   foodBuffName: string;
+  comboCount: number;
+  feverRemaining: number;
+  shrineBuffLabel: string;
+  shrineBuffRemaining: number;
   kills: number;
   waveNumber: number;
   wavesTotal: number;
@@ -75,6 +81,8 @@ export interface HudSnapshot {
   dashCdMax: number;
   superCdRemaining: number;
   superCdMax: number;
+  cycloneCdRemaining: number;
+  cycloneCdMax: number;
   bossActive: boolean;
   bossName: string;
   bossHp: number;
@@ -186,6 +194,36 @@ interface ParticleSlot {
   colorHex: number;
 }
 
+interface ShockwaveSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  life: number;
+  maxLife: number;
+  maxRadius: number;
+  colorHex: number;
+}
+
+interface LightningSlot {
+  active: boolean;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  life: number;
+}
+
+interface MeteorTargetSlot {
+  active: boolean;
+  x: number;
+  z: number;
+  timer: number;
+  maxTimer: number;
+  radius: number;
+  damage: number;
+}
+
 interface DamagePopSlot {
   active: boolean;
   x: number;
@@ -223,6 +261,20 @@ function createShurikenGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+function createFlyerGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0.9);
+  shape.lineTo(1.05, -0.25);
+  shape.lineTo(0.32, -0.75);
+  shape.lineTo(-0.32, -0.75);
+  shape.lineTo(-1.05, -0.25);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.42, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: 1 });
+  geo.rotateX(Math.PI / 2);
+  geo.center();
+  return geo;
+}
+
 export class BladeBuddyGame {
   private container: HTMLElement;
   private onHudUpdate: (snap: HudSnapshot) => void;
@@ -232,12 +284,18 @@ export class BladeBuddyGame {
   private camera: THREE.PerspectiveCamera;
   private world = new WorldBuilder();
   private hero: HeroRig;
+  private heroAuraRing!: THREE.Mesh;
   private dragonRig = new DragonBossRig();
 
-  // Instanced pools
-  private enemyMesh!: THREE.InstancedMesh;
-  private enemyOutlineMesh!: THREE.InstancedMesh;
+  // Instanced pools: 3 distinct enemy visual silhouettes!
+  private slimeMesh!: THREE.InstancedMesh;
+  private slimeOutlineMesh!: THREE.InstancedMesh;
+  private armorMesh!: THREE.InstancedMesh;
+  private armorOutlineMesh!: THREE.InstancedMesh;
+  private flyerMesh!: THREE.InstancedMesh;
+  private flyerOutlineMesh!: THREE.InstancedMesh;
   private enemyShadowMesh!: THREE.InstancedMesh;
+
   private bladeMesh!: THREE.InstancedMesh;
   private bladeOutlineMesh!: THREE.InstancedMesh;
   private bladeTrailMesh!: THREE.InstancedMesh;
@@ -247,6 +305,9 @@ export class BladeBuddyGame {
   private coinRingMesh!: THREE.InstancedMesh;
   private foodMesh!: THREE.InstancedMesh;
   private particleMesh!: THREE.InstancedMesh;
+  private shockwaveMesh!: THREE.InstancedMesh;
+  private lightningMesh!: THREE.InstancedMesh;
+  private meteorMesh!: THREE.InstancedMesh;
 
   private enemies: EnemySlot[] = [];
   private projectiles: BladeProjSlot[] = [];
@@ -254,13 +315,16 @@ export class BladeBuddyGame {
   private coins: CoinSlot[] = [];
   private foodDrops: FoodDropSlot[] = [];
   private particles: ParticleSlot[] = [];
+  private shockwaves: ShockwaveSlot[] = [];
+  private lightningArcs: LightningSlot[] = [];
+  private meteors: MeteorTargetSlot[] = [];
   private damagePops: DamagePopSlot[] = [];
   private damageViews: FloatingDamageView[] = [];
   private enemyHpViews: EnemyHpBarView[] = [];
 
   private nextEnemyId = 1;
 
-  // Scratch objects
+  // Scratch math
   private dummyMat = new THREE.Matrix4();
   private dummyPos = new THREE.Vector3();
   private dummyQuat = new THREE.Quaternion();
@@ -275,16 +339,18 @@ export class BladeBuddyGame {
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private steerHit = new THREE.Vector3();
 
-  // Run & World state
+  // State
   private runState: RunState = 'playing';
   private area: 'exterior' | 'castle' = 'exterior';
   private questStage: QuestStage = 'meadow_waves';
   private currentZone: ZoneDef = ZONES[0]!;
 
   private heroX = 0;
-  private heroZ = 12;
+  private heroY = 0;
+  private heroVy = 0;
+  private heroZ = 13;
   private prevHeroX = 0;
-  private prevHeroZ = 12;
+  private prevHeroZ = 13;
   private heroYaw = Math.PI;
   private heroMoveRatio = 0;
   private momentum = 0;
@@ -301,16 +367,31 @@ export class BladeBuddyGame {
   private waveGoal = 8;
   private elapsedSec = 0;
 
-  // Dragon Boss state (inside Castle)
+  // Combo + Fever + Shrines + Banquet
+  private comboCount = 0;
+  private comboTimer = 0;
+  private feverTimer = 0;
+  private shrineId: 'none' | 'fury' | 'magnet' | 'lightning' = 'none';
+  private shrineTimer = 0;
+  private shrineStormTick = 0;
+  private fountainTick = 0;
+  private banquetCooldown = 0;
+  private pinataTimer = 18;
+  private trapDamageCooldown = 0;
+
+  // Dragon Boss (3-phase!)
   private dragonActive = false;
+  private dragonSlainThisRun = false;
   private dragonX = 0;
-  private dragonZ = -14;
-  private dragonHp = 1400;
-  private dragonMaxHp = 1400;
+  private dragonZ = -13;
+  private dragonHp = 1500;
+  private dragonMaxHp = 1500;
   private dragonFlash = 0;
   private dragonAttackTimer = 1.6;
+  private dragonMeteorTimer = 4.5;
   private dragonFlyAngle = 0;
   private dragonRoarTimer = 0;
+  private dragonPhase = 1;
 
   // Food Buff
   private foodBuffTimer = 0;
@@ -331,6 +412,8 @@ export class BladeBuddyGame {
   private dashDirX = 0;
   private dashDirZ = -1;
   private superCd = 0;
+  private cycloneCd = 0;
+  private cycloneSpinTimer = 0;
   private orbitPhase = 0;
   private orbitMeshes: THREE.Mesh[] = [];
 
@@ -345,6 +428,7 @@ export class BladeBuddyGame {
   private shakeIntensity = 0;
 
   private spawnTimer = 0.5;
+  private castleSpawnTimer = 2.0;
   private camYaw = 0;
   private rafId = 0;
   private lastTimeMs = 0;
@@ -374,7 +458,7 @@ export class BladeBuddyGame {
 
     this.scene = new THREE.Scene();
     const aspect = Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(SIM_CONFIG.camera.fov, aspect, 0.5, 190);
+    this.camera = new THREE.PerspectiveCamera(SIM_CONFIG.camera.fov, aspect, 0.5, 200);
 
     this.world.build(this.scene, this.currentZone);
 
@@ -382,6 +466,15 @@ export class BladeBuddyGame {
     const skDef = SIDEKICKS.find((s) => s.id === save.selectedSidekick) ?? SIDEKICKS[0]!;
     this.hero = new HeroRig(charDef, skDef);
     this.scene.add(this.hero.root);
+
+    this.heroAuraRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.25, 1.75, 24),
+      new THREE.MeshBasicMaterial({ color: TOKENS.hex.rewardGold, side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
+    );
+    this.heroAuraRing.rotation.x = -Math.PI / 2;
+    this.heroAuraRing.position.y = 0.08;
+    this.heroAuraRing.visible = false;
+    this.hero.root.add(this.heroAuraRing);
 
     this.dragonRig.root.visible = false;
     this.scene.add(this.dragonRig.root);
@@ -414,69 +507,55 @@ export class BladeBuddyGame {
   };
 
   private initInstancedPools(): void {
-    // 1. Enemies
+    const outlineMat = new THREE.MeshBasicMaterial({ color: TOKENS.hex.outline, side: THREE.BackSide });
+
+    // 1A. Slimes / Pinata
     const slimeGeo = new THREE.SphereGeometry(0.95, 16, 12);
     slimeGeo.scale(1.0, 0.82, 1.0);
-    this.enemyMesh = new THREE.InstancedMesh(
-      slimeGeo,
-      new THREE.MeshLambertMaterial({ map: createSlimeFaceTexture('#FFFFFF', true) }),
-      SIM_CONFIG.maxEnemies
-    );
-    this.enemyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.enemyMesh.frustumCulled = false;
+    this.slimeMesh = new THREE.InstancedMesh(slimeGeo, new THREE.MeshLambertMaterial({ map: createSlimeFaceTexture('#FFFFFF', true) }), SIM_CONFIG.maxEnemies);
+    this.slimeOutlineMesh = new THREE.InstancedMesh(slimeGeo, outlineMat, SIM_CONFIG.maxEnemies);
+    this.slimeMesh.frustumCulled = false;
+    this.slimeOutlineMesh.frustumCulled = false;
+    this.scene.add(this.slimeMesh, this.slimeOutlineMesh);
 
-    this.enemyOutlineMesh = new THREE.InstancedMesh(
-      slimeGeo,
-      new THREE.MeshBasicMaterial({ color: TOKENS.hex.outline, side: THREE.BackSide }),
-      SIM_CONFIG.maxEnemies
-    );
-    this.enemyOutlineMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.enemyOutlineMesh.frustumCulled = false;
+    // 1B. Armored Knights / Boulders / Golems
+    const armorGeo = new THREE.BoxGeometry(1.55, 1.75, 1.35);
+    this.armorMesh = new THREE.InstancedMesh(armorGeo, new THREE.MeshLambertMaterial({ map: createSlimeFaceTexture('#E2E8F0', true) }), SIM_CONFIG.maxEnemies);
+    this.armorOutlineMesh = new THREE.InstancedMesh(armorGeo, outlineMat, SIM_CONFIG.maxEnemies);
+    this.armorMesh.frustumCulled = false;
+    this.armorOutlineMesh.frustumCulled = false;
+    this.scene.add(this.armorMesh, this.armorOutlineMesh);
+
+    // 1C. Winged Drakes / Dasher Darts
+    const flyerGeo = createFlyerGeometry();
+    this.flyerMesh = new THREE.InstancedMesh(flyerGeo, new THREE.MeshLambertMaterial({ color: 0xffffff }), SIM_CONFIG.maxEnemies);
+    this.flyerOutlineMesh = new THREE.InstancedMesh(flyerGeo, outlineMat, SIM_CONFIG.maxEnemies);
+    this.flyerMesh.frustumCulled = false;
+    this.flyerOutlineMesh.frustumCulled = false;
+    this.scene.add(this.flyerMesh, this.flyerOutlineMesh);
 
     const shadowGeo = new THREE.PlaneGeometry(2.1, 2.1);
     shadowGeo.rotateX(-Math.PI / 2);
-    this.enemyShadowMesh = new THREE.InstancedMesh(
-      shadowGeo,
-      new THREE.MeshBasicMaterial({ map: createBlobShadowTexture(), transparent: true, depthWrite: false }),
-      SIM_CONFIG.maxEnemies
-    );
-    this.enemyShadowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.enemyShadowMesh = new THREE.InstancedMesh(shadowGeo, new THREE.MeshBasicMaterial({ map: createBlobShadowTexture(), transparent: true, depthWrite: false }), SIM_CONFIG.maxEnemies);
     this.enemyShadowMesh.frustumCulled = false;
-    this.scene.add(this.enemyShadowMesh, this.enemyMesh, this.enemyOutlineMesh);
+    this.scene.add(this.enemyShadowMesh);
 
-    // 2. Player Shuriken Blades
+    // 2. Player Blades
     const shurikenGeo = createShurikenGeometry();
     this.bladeMesh = new THREE.InstancedMesh(shurikenGeo, new THREE.MeshLambertMaterial({ color: 0xffffff }), SIM_CONFIG.maxProjectiles);
-    this.bladeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.bladeOutlineMesh = new THREE.InstancedMesh(shurikenGeo, outlineMat, SIM_CONFIG.maxProjectiles);
     this.bladeMesh.frustumCulled = false;
-
-    this.bladeOutlineMesh = new THREE.InstancedMesh(
-      shurikenGeo,
-      new THREE.MeshBasicMaterial({ color: TOKENS.hex.outline, side: THREE.BackSide }),
-      SIM_CONFIG.maxProjectiles
-    );
-    this.bladeOutlineMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.bladeOutlineMesh.frustumCulled = false;
 
-    const trailGeo = new THREE.PlaneGeometry(0.75, 1.8);
+    const trailGeo = new THREE.PlaneGeometry(0.75, 1.9);
     trailGeo.rotateX(-Math.PI / 2);
-    this.bladeTrailMesh = new THREE.InstancedMesh(
-      trailGeo,
-      new THREE.MeshBasicMaterial({ color: TOKENS.hex.cyan, transparent: true, opacity: 0.48, depthWrite: false }),
-      SIM_CONFIG.maxProjectiles
-    );
-    this.bladeTrailMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.bladeTrailMesh = new THREE.InstancedMesh(trailGeo, new THREE.MeshBasicMaterial({ color: TOKENS.hex.cyan, transparent: true, opacity: 0.48, depthWrite: false }), SIM_CONFIG.maxProjectiles);
     this.bladeTrailMesh.frustumCulled = false;
     this.scene.add(this.bladeTrailMesh, this.bladeMesh, this.bladeOutlineMesh);
 
-    // 3. Dragon Fireballs
-    const fireGeo = new THREE.SphereGeometry(0.55, 10, 8);
-    this.fireballMesh = new THREE.InstancedMesh(
-      fireGeo,
-      new THREE.MeshBasicMaterial({ color: TOKENS.hex.primaryOrange }),
-      SIM_CONFIG.maxEnemyProjectiles
-    );
-    this.fireballMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // 3. Fireballs
+    const fireGeo = new THREE.SphereGeometry(0.58, 10, 8);
+    this.fireballMesh = new THREE.InstancedMesh(fireGeo, new THREE.MeshBasicMaterial({ color: TOKENS.hex.primaryOrange }), SIM_CONFIG.maxEnemyProjectiles);
     this.fireballMesh.frustumCulled = false;
     this.scene.add(this.fireballMesh);
 
@@ -484,41 +563,45 @@ export class BladeBuddyGame {
     const coinGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.18, 14);
     coinGeo.rotateX(Math.PI / 2);
     this.coinMesh = new THREE.InstancedMesh(coinGeo, new THREE.MeshLambertMaterial({ color: TOKENS.hex.rewardGold }), SIM_CONFIG.maxCoins);
-    this.coinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.coinOutlineMesh = new THREE.InstancedMesh(coinGeo, outlineMat, SIM_CONFIG.maxCoins);
     this.coinMesh.frustumCulled = false;
-
-    this.coinOutlineMesh = new THREE.InstancedMesh(
-      coinGeo,
-      new THREE.MeshBasicMaterial({ color: TOKENS.hex.outline, side: THREE.BackSide }),
-      SIM_CONFIG.maxCoins
-    );
-    this.coinOutlineMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.coinOutlineMesh.frustumCulled = false;
 
     const ringGeo = new THREE.RingGeometry(0.48, 0.72, 16);
     ringGeo.rotateX(-Math.PI / 2);
-    this.coinRingMesh = new THREE.InstancedMesh(
-      ringGeo,
-      new THREE.MeshBasicMaterial({ color: TOKENS.hex.rewardGold, transparent: true, opacity: 0.55, depthWrite: false }),
-      SIM_CONFIG.maxCoins
-    );
-    this.coinRingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.coinRingMesh = new THREE.InstancedMesh(ringGeo, new THREE.MeshBasicMaterial({ color: TOKENS.hex.rewardGold, transparent: true, opacity: 0.55, depthWrite: false }), SIM_CONFIG.maxCoins);
     this.coinRingMesh.frustumCulled = false;
     this.scene.add(this.coinRingMesh, this.coinMesh, this.coinOutlineMesh);
 
-    // 5. Food Drops (glossy rounded apples/drumsticks/pies)
-    const foodGeo = new THREE.DodecahedronGeometry(0.55, 0);
-    this.foodMesh = new THREE.InstancedMesh(foodGeo, new THREE.MeshLambertMaterial({ color: 0xffffff }), 32);
-    this.foodMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // 5. Food Drops
+    this.foodMesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.55, 0), new THREE.MeshLambertMaterial({ color: 0xffffff }), 32);
     this.foodMesh.frustumCulled = false;
     this.scene.add(this.foodMesh);
 
     // 6. Particles
-    const partGeo = new THREE.BoxGeometry(0.36, 0.36, 0.36);
-    this.particleMesh = new THREE.InstancedMesh(partGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), SIM_CONFIG.maxParticles);
-    this.particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.particleMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.36, 0.36, 0.36), new THREE.MeshBasicMaterial({ color: 0xffffff }), SIM_CONFIG.maxParticles);
     this.particleMesh.frustumCulled = false;
     this.scene.add(this.particleMesh);
+
+    // 7. Shockwave Rings
+    const swGeo = new THREE.RingGeometry(0.75, 1.0, 24);
+    swGeo.rotateX(-Math.PI / 2);
+    this.shockwaveMesh = new THREE.InstancedMesh(swGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false }), 24);
+    this.shockwaveMesh.frustumCulled = false;
+    this.scene.add(this.shockwaveMesh);
+
+    // 8. Chain Lightning Arcs
+    const zapGeo = new THREE.BoxGeometry(0.18, 0.18, 1.0);
+    this.lightningMesh = new THREE.InstancedMesh(zapGeo, new THREE.MeshBasicMaterial({ color: TOKENS.hex.cyan }), 32);
+    this.lightningMesh.frustumCulled = false;
+    this.scene.add(this.lightningMesh);
+
+    // 9. Meteor & Stomp Warning Circles
+    const metGeo = new THREE.RingGeometry(0.25, 1.0, 22);
+    metGeo.rotateX(-Math.PI / 2);
+    this.meteorMesh = new THREE.InstancedMesh(metGeo, new THREE.MeshBasicMaterial({ color: TOKENS.hex.dangerPink, side: THREE.DoubleSide, transparent: true, opacity: 0.72, depthWrite: false }), 16);
+    this.meteorMesh.frustumCulled = false;
+    this.scene.add(this.meteorMesh);
   }
 
   private initDataPools(): void {
@@ -547,6 +630,15 @@ export class BladeBuddyGame {
     }
     for (let i = 0; i < SIM_CONFIG.maxParticles; i++) {
       this.particles.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.4, scale: 1, colorHex: TOKENS.hex.rewardGold });
+    }
+    for (let i = 0; i < 24; i++) {
+      this.shockwaves.push({ active: false, x: 0, y: 0.12, z: 0, life: 0, maxLife: 0.4, maxRadius: 4, colorHex: 0xffffff });
+    }
+    for (let i = 0; i < 32; i++) {
+      this.lightningArcs.push({ active: false, x1: 0, z1: 0, x2: 0, z2: 0, life: 0 });
+    }
+    for (let i = 0; i < 16; i++) {
+      this.meteors.push({ active: false, x: 0, z: 0, timer: 0, maxTimer: 1.1, radius: 2.5, damage: 18 });
     }
     for (let i = 0; i < SIM_CONFIG.maxDamageNumbers; i++) {
       this.damagePops.push({ active: false, x: 0, y: 0, z: 0, text: '', isCrit: false, life: 0, maxLife: 0.6 });
@@ -639,13 +731,15 @@ export class BladeBuddyGame {
     this.area = 'exterior';
     this.questStage = 'meadow_waves';
     this.world.setArea('exterior');
-    this.world.setGateOpen(false);
+    this.world.setGateOpen(true);
     this.world.resetProps();
 
     this.heroX = 0;
-    this.heroZ = 12;
+    this.heroY = 0;
+    this.heroVy = 0;
+    this.heroZ = 13;
     this.prevHeroX = 0;
-    this.prevHeroZ = 12;
+    this.prevHeroZ = 13;
     this.heroYaw = Math.PI;
     this.camYaw = 0;
     this.heroMoveRatio = 0;
@@ -670,7 +764,19 @@ export class BladeBuddyGame {
     this.waveGoal = 8;
     this.elapsedSec = 0;
 
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.feverTimer = 0;
+    this.shrineId = 'none';
+    this.shrineTimer = 0;
+    this.shrineStormTick = 0;
+    this.fountainTick = 0;
+    this.banquetCooldown = 0;
+    this.pinataTimer = 16;
+    this.trapDamageCooldown = 0;
+
     this.dragonActive = false;
+    this.dragonSlainThisRun = false;
     this.dragonRig.root.visible = false;
     this.foodBuffTimer = 0;
     this.foodBuffDmg = 0;
@@ -681,11 +787,14 @@ export class BladeBuddyGame {
     this.dashCd = 0;
     this.dashTimer = 0;
     this.superCd = 0;
+    this.cycloneCd = 0;
+    this.cycloneSpinTimer = 0;
     this.hurtFlashTimer = 0;
     this.happyTimer = 0;
     this.hitstopTimer = 0;
     this.shakeTimer = 0;
-    this.spawnTimer = 0.55;
+    this.spawnTimer = 0.5;
+    this.castleSpawnTimer = 2.0;
 
     for (const e of this.enemies) e.active = false;
     for (const p of this.projectiles) p.active = false;
@@ -693,23 +802,26 @@ export class BladeBuddyGame {
     for (const c of this.coins) c.active = false;
     for (const f of this.foodDrops) f.active = false;
     for (const pt of this.particles) pt.active = false;
+    for (const sw of this.shockwaves) sw.active = false;
+    for (const la of this.lightningArcs) la.active = false;
+    for (const m of this.meteors) m.active = false;
     for (const dp of this.damagePops) dp.active = false;
 
     this.applyEquippedLook();
 
-    // Populate Meadow ahead of Safe Plaza
+    // Populate Meadow & Castle Bridge!
     for (let i = 0; i < 8; i++) {
-      this.spawnEnemy(i % 4 === 0 ? 'drake' : 'gloop', (i - 3.5) * 4.2, -7 - (i % 3) * 4.2);
+      this.spawnEnemy(i % 4 === 0 ? 'drake' : i % 3 === 0 ? 'knight' : 'gloop', (i - 3.5) * 4.2, -5 - (i % 3) * 4.2);
     }
 
-    this.showToast(`${this.currentZone.name.toUpperCase()}`, 'Clear the Meadow to unlock the Castle Gate!');
+    this.showToast(`${this.currentZone.name.toUpperCase()}`, 'Explore Shrines, TNT Barrels & enter the Open Castle Gate anytime!');
     this.runState = 'playing';
     crazyGames.gameplayStart();
     this.syncCameraImmediate();
     this.emitHud();
   }
 
-  private enterCastleInterior(): void {
+  public enterCastleInterior(): void {
     this.area = 'castle';
     this.questStage = 'dragon_boss';
     this.world.setArea('castle');
@@ -719,31 +831,42 @@ export class BladeBuddyGame {
     for (const p of this.projectiles) p.active = false;
     for (const ep of this.enemyProjs) ep.active = false;
     for (const c of this.coins) c.active = false;
+    for (const m of this.meteors) m.active = false;
 
     this.heroX = 0;
-    this.heroZ = 15;
+    this.heroY = 0;
+    this.heroVy = 0;
+    this.heroZ = 16;
     this.prevHeroX = 0;
-    this.prevHeroZ = 15;
+    this.prevHeroZ = 16;
     this.heroYaw = Math.PI;
     this.syncCameraImmediate();
 
-    // Awaken the 3D Dragon Boss!
-    const zScale = this.currentZone.id === 'lava' ? 1.8 : this.currentZone.id === 'sugar' ? 1.35 : 1.0;
-    this.dragonActive = true;
-    this.dragonX = 0;
-    this.dragonZ = -12;
-    this.dragonMaxHp = Math.round(1350 * zScale);
-    this.dragonHp = this.dragonMaxHp;
-    this.dragonFlash = 0;
-    this.dragonAttackTimer = 1.8;
-    this.dragonRoarTimer = 1.2;
+    // Patrol Castle Knights inside the Hall!
+    this.spawnEnemy('knight', -7, 4);
+    this.spawnEnemy('knight', 7, 4);
 
-    this.dragonRig.setColors(this.currentZone.dragonColor, this.currentZone.dragonBellyColor);
-    this.dragonRig.root.position.set(this.dragonX, 0, this.dragonZ);
-    this.dragonRig.root.visible = true;
-    audioSystem.playBossRoar();
+    if (!this.dragonSlainThisRun) {
+      const zScale = this.currentZone.id === 'lava' ? 1.8 : this.currentZone.id === 'sugar' ? 1.35 : 1.0;
+      this.dragonActive = true;
+      this.dragonX = 0;
+      this.dragonZ = -14;
+      this.dragonMaxHp = Math.round(1500 * zScale);
+      this.dragonHp = this.dragonMaxHp;
+      this.dragonFlash = 0;
+      this.dragonAttackTimer = 1.8;
+      this.dragonMeteorTimer = 4.2;
+      this.dragonPhase = 1;
+      this.dragonRoarTimer = 1.2;
 
-    this.showToast(this.currentZone.dragonName, 'Slay the Dragon & smash Treasure Chests!');
+      this.dragonRig.setColors(this.currentZone.dragonColor, this.currentZone.dragonBellyColor);
+      this.dragonRig.root.position.set(this.dragonX, 0, this.dragonZ);
+      this.dragonRig.root.visible = true;
+      audioSystem.playBossRoar();
+      this.showToast(this.currentZone.dragonName, 'Explore Left Banquet Wing, Right Vault & slay the Dragon!');
+    } else {
+      this.showToast('CASTLE HALL', 'Explore the Banquet Hall & Vault Chests!');
+    }
     this.emitHud();
   }
 
@@ -753,6 +876,9 @@ export class BladeBuddyGame {
     audioSystem.playPortalWhoosh();
     this.dragonRig.root.visible = false;
     this.dragonActive = false;
+    for (const e of this.enemies) e.active = false;
+    for (const ep of this.enemyProjs) ep.active = false;
+    for (const m of this.meteors) m.active = false;
     this.heroX = 0;
     this.heroZ = -24;
     this.prevHeroX = 0;
@@ -762,9 +888,7 @@ export class BladeBuddyGame {
   }
 
   public togglePause(force?: boolean): void {
-    if (this.runState === 'gameover' || this.runState === 'victory' || this.runState === 'levelup') {
-      return;
-    }
+    if (this.runState === 'gameover' || this.runState === 'victory' || this.runState === 'levelup') return;
     const nextPause = force !== undefined ? force : this.runState === 'playing';
     if (nextPause && this.runState === 'playing') {
       this.runState = 'paused';
@@ -826,7 +950,7 @@ export class BladeBuddyGame {
     const mat = new THREE.MeshLambertMaterial({ color: TOKENS.hex.cyan });
     for (let i = 0; i < count; i++) {
       const m = new THREE.Mesh(geo, mat);
-      m.scale.setScalar(0.9);
+      m.scale.setScalar(0.95);
       this.scene.add(m);
       this.orbitMeshes.push(m);
     }
@@ -880,9 +1004,18 @@ export class BladeBuddyGame {
     const charDef = CHARACTERS.find((c) => c.id === save.selectedCharacter) ?? CHARACTERS[0]!;
     const skDef = SIDEKICKS.find((s) => s.id === save.selectedSidekick) ?? SIDEKICKS[0]!;
     const wep = BLADE_WEAPONS.find((w) => w.id === save.selectedWeapon) ?? BLADE_WEAPONS[0]!;
-    const cdSpeed = skDef.id === 'frost_owl' ? 1.2 : 1.0;
+    const cdSpeed = (skDef.id === 'frost_owl' ? 1.2 : 1.0) * (this.feverTimer > 0 ? 1.25 : 1.0);
 
     if (this.toastTimer > 0) this.toastTimer = Math.max(0, this.toastTimer - dt);
+    if (this.comboTimer > 0) {
+      this.comboTimer = Math.max(0, this.comboTimer - dt);
+      if (this.comboTimer === 0) this.comboCount = 0;
+    }
+    if (this.feverTimer > 0) this.feverTimer = Math.max(0, this.feverTimer - dt);
+    if (this.shrineTimer > 0) {
+      this.shrineTimer = Math.max(0, this.shrineTimer - dt);
+      if (this.shrineTimer === 0) this.shrineId = 'none';
+    }
     if (this.foodBuffTimer > 0) {
       this.foodBuffTimer = Math.max(0, this.foodBuffTimer - dt);
       if (this.foodBuffTimer === 0) {
@@ -890,12 +1023,16 @@ export class BladeBuddyGame {
         this.foodBuffSpd = 0;
       }
     }
+    if (this.trapDamageCooldown > 0) this.trapDamageCooldown = Math.max(0, this.trapDamageCooldown - dt);
+    if (this.banquetCooldown > 0) this.banquetCooldown = Math.max(0, this.banquetCooldown - dt);
     if (this.throwAnimTimer > 0) this.throwAnimTimer = Math.max(0, this.throwAnimTimer - dt);
     if (this.hurtFlashTimer > 0) this.hurtFlashTimer = Math.max(0, this.hurtFlashTimer - dt);
     if (this.happyTimer > 0) this.happyTimer = Math.max(0, this.happyTimer - dt);
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     if (this.dashCd > 0) this.dashCd = Math.max(0, this.dashCd - dt * cdSpeed);
     if (this.superCd > 0) this.superCd = Math.max(0, this.superCd - dt * cdSpeed);
+    if (this.cycloneCd > 0) this.cycloneCd = Math.max(0, this.cycloneCd - dt * cdSpeed);
+    if (this.cycloneSpinTimer > 0) this.cycloneSpinTimer = Math.max(0, this.cycloneSpinTimer - dt);
 
     const move = inputManager.sample();
     this.camYaw += move.orbitYawDelta;
@@ -916,6 +1053,7 @@ export class BladeBuddyGame {
       }
     }
 
+    // Active Skill 1: [SPACE] Blade Dash (slices monsters & triggers TNT!)
     if (move.dashPressed && this.dashCd <= 0 && this.dashTimer <= 0) {
       this.dashCd = SIM_CONFIG.hero.dashCooldown;
       this.dashTimer = SIM_CONFIG.hero.dashDuration;
@@ -932,41 +1070,94 @@ export class BladeBuddyGame {
         this.dashDirZ = Math.cos(this.heroYaw);
       }
       audioSystem.playDash();
-      this.spawnPopParticles(this.heroX, 0.9, this.heroZ, TOKENS.hex.cyan, 10);
+      this.spawnPopParticles(this.heroX, 0.9, this.heroZ, TOKENS.hex.cyan, 12);
     }
 
+    // Active Skill 2: [E] Super Nova (10 giant piercing blades + Shockwave!)
     if (move.superPressed && this.superCd <= 0) {
       this.superCd = SIM_CONFIG.hero.superCooldown;
-      this.throwAnimTimer = 0.24;
+      this.throwAnimTimer = 0.25;
       audioSystem.playSuper();
-      const fanCount = 8;
-      const dmg = this.computeBladeDamage(charDef, skDef, wep) * 1.45;
+      const fanCount = 10;
+      const dmg = this.computeBladeDamage(charDef, skDef, wep) * 1.5;
       for (let i = 0; i < fanCount; i++) {
         const a = this.heroYaw + (i / fanCount) * Math.PI * 2;
         this.spawnBlade(
           this.heroX,
           this.heroZ,
-          Math.sin(a) * (SIM_CONFIG.hero.bladeSpeed * 1.15),
-          Math.cos(a) * (SIM_CONFIG.hero.bladeSpeed * 1.15),
+          Math.sin(a) * (SIM_CONFIG.hero.bladeSpeed * 1.18),
+          Math.cos(a) * (SIM_CONFIG.hero.bladeSpeed * 1.18),
           dmg,
           true,
           2,
           0,
-          1.35
+          1.38
         );
       }
+      this.spawnShockwave(this.heroX, this.heroZ, 5.5, TOKENS.hex.cyan);
       this.triggerCameraPunch(0.12, 0.16);
+    }
+
+    // Active Skill 3: [Q] Blade Cyclone Spin (AoE slash + clears fireballs!)
+    if (move.cyclonePressed && this.cycloneCd <= 0) {
+      this.cycloneCd = SIM_CONFIG.hero.cycloneCooldown;
+      this.cycloneSpinTimer = 0.55;
+      audioSystem.playCyclone();
+      const dmg = this.computeBladeDamage(charDef, skDef, wep) * 2.1;
+      const radius = 5.2;
+      this.spawnShockwave(this.heroX, this.heroZ, radius, TOKENS.hex.rewardGold);
+      this.spawnPopParticles(this.heroX, 1.0, this.heroZ, TOKENS.hex.rewardGold, 16);
+
+      // Vaporize incoming dragon fireballs!
+      for (const ep of this.enemyProjs) {
+        if (!ep.active) continue;
+        if (Math.hypot(ep.x - this.heroX, ep.z - this.heroZ) <= radius) {
+          ep.active = false;
+          this.spawnPopParticles(ep.x, 1.2, ep.z, TOKENS.hex.cyan, 6);
+        }
+      }
+      for (const e of this.enemies) {
+        if (!e.active) continue;
+        const dx = e.x - this.heroX;
+        const dz = e.z - this.heroZ;
+        if (dx * dx + dz * dz <= radius * radius) {
+          this.hitEnemy(e, dmg, true, dx, dz);
+        }
+      }
+      if (this.area === 'castle' && this.dragonActive && Math.hypot(this.dragonX - this.heroX, this.dragonZ - this.heroZ) <= radius + 2.5) {
+        this.damageDragon(dmg, true);
+      }
+      for (const prop of this.world.props) {
+        if (!prop.active || prop.area !== this.area) continue;
+        if (Math.hypot(prop.x - this.heroX, prop.z - this.heroZ) <= radius) {
+          this.damageProp(prop, dmg);
+        }
+      }
+      this.triggerCameraPunch(0.14, 0.2);
     }
 
     this.prevHeroX = this.heroX;
     this.prevHeroZ = this.heroZ;
 
+    // Vertical Hero Jump Physics (from Boost Pads!)
+    if (this.heroY > 0 || this.heroVy !== 0) {
+      this.heroVy -= 28 * dt;
+      this.heroY += this.heroVy * dt;
+      if (this.heroY <= 0) {
+        this.heroY = 0;
+        this.heroVy = 0;
+        this.spawnShockwave(this.heroX, this.heroZ, 3.6, TOKENS.hex.actionGreen);
+      }
+    }
+
     const forgeSpeed = (save.forgeLevels['speed'] ?? 0) * 0.06;
     const swiftPerk = (this.perkStacks.get('swift_step') ?? 0) * 0.18;
     const pupSpeed = skDef.id === 'pup_bot' ? 0.12 : 0;
+    const feverSpd = this.feverTimer > 0 ? 0.35 : 0;
+    const furySpd = this.shrineId === 'fury' ? 0.25 : 0;
     const totalSpeed =
       SIM_CONFIG.hero.baseSpeed *
-      (1 + forgeSpeed + swiftPerk + charDef.speedBonus + pupSpeed + this.foodBuffSpd + this.momentum * 0.15);
+      (1 + forgeSpeed + swiftPerk + charDef.speedBonus + pupSpeed + this.foodBuffSpd + feverSpd + furySpd + this.momentum * 0.15);
 
     if (this.dashTimer > 0) {
       this.dashTimer = Math.max(0, this.dashTimer - dt);
@@ -977,6 +1168,21 @@ export class BladeBuddyGame {
       this.heroMoveRatio = 1;
       this.momentum = 1;
       this.momentumGraceTimer = SIM_CONFIG.hero.momentumFadeSec;
+
+      // Dash damages enemies & smashes barrels/crates!
+      for (const e of this.enemies) {
+        if (!e.active || e.contactCooldown > 0) continue;
+        if (Math.hypot(e.x - this.heroX, e.z - this.heroZ) < e.radius + 1.25) {
+          e.contactCooldown = 0.35;
+          this.hitEnemy(e, this.computeBladeDamage(charDef, skDef, wep) * 1.1, false, this.dashDirX, this.dashDirZ);
+        }
+      }
+      for (const prop of this.world.props) {
+        if (!prop.active || prop.area !== this.area) continue;
+        if (Math.hypot(prop.x - this.heroX, prop.z - this.heroZ) < 2.2) {
+          this.damageProp(prop, 50);
+        }
+      }
     } else if (Math.hypot(moveX, moveZ) > 0.02) {
       const cos = Math.cos(this.camYaw);
       const sin = Math.sin(this.camYaw);
@@ -1004,63 +1210,58 @@ export class BladeBuddyGame {
       }
     }
 
-    // Clamp bounds & check Castle Gate / Exit Portals!
+    // Clamp Area Bounds & Seamless Castle Entry / Exit Anytime!
     if (this.area === 'exterior') {
       this.heroX = Math.max(-25, Math.min(25, this.heroX));
-      this.heroZ = Math.max(-32, Math.min(24, this.heroZ));
-      if (this.questStage === 'enter_castle' && this.heroZ <= -29.2 && Math.abs(this.heroX) < 3.6) {
+      this.heroZ = Math.max(-33, Math.min(24, this.heroZ));
+      if (this.heroZ <= -29.2 && Math.abs(this.heroX) < 4.5) {
         this.enterCastleInterior();
         return;
       }
     } else {
-      this.heroX = Math.max(-21, Math.min(21, this.heroX));
-      this.heroZ = Math.max(-20, Math.min(22, this.heroZ));
-      if (!this.dragonActive && Math.hypot(this.heroX, this.heroZ - 20) < 2.4) {
+      this.heroX = Math.max(-30, Math.min(30, this.heroX));
+      this.heroZ = Math.max(-25, Math.min(24, this.heroZ));
+      if (this.heroZ >= 20.2 && Math.abs(this.heroX) < 3.4) {
         this.exitCastleToMeadow();
         return;
       }
     }
 
-    // Check Dash smashing nearby Wooden Crates / Treasure Chests
-    if (this.dashTimer > 0) {
-      for (const prop of this.world.props) {
-        if (!prop.active || prop.area !== this.area) continue;
-        if (Math.hypot(prop.x - this.heroX, prop.z - this.heroZ) < 2.2) {
-          this.damageProp(prop, 50);
-        }
-      }
-    }
+    // Check Interactive World Pads (Boost Pads, Healing Fountains, Shrines, Castle Banquet, Floor Traps)
+    this.updateWorldInteractions(dt, charDef, skDef, wep);
 
     // Orbiting Guard Blades
     if (this.orbitMeshes.length > 0) {
-      this.orbitPhase += dt * 4.2;
-      const guardDmg = this.computeBladeDamage(charDef, skDef, wep) * 0.9;
+      this.orbitPhase += dt * 4.5;
+      const guardDmg = this.computeBladeDamage(charDef, skDef, wep) * 0.95;
       for (let i = 0; i < this.orbitMeshes.length; i++) {
         const mesh = this.orbitMeshes[i]!;
         const a = this.orbitPhase + (i / this.orbitMeshes.length) * Math.PI * 2;
-        const ox = this.heroX + Math.cos(a) * 2.5;
-        const oz = this.heroZ + Math.sin(a) * 2.5;
-        mesh.position.set(ox, 1.05, oz);
+        const ox = this.heroX + Math.cos(a) * 2.6;
+        const oz = this.heroZ + Math.sin(a) * 2.6;
+        mesh.position.set(ox, 1.05 + this.heroY, oz);
         mesh.rotation.y += dt * 12;
 
         for (const e of this.enemies) {
           if (!e.active || e.contactCooldown > 0) continue;
           const dx = e.x - ox;
           const dz = e.z - oz;
-          const r = e.radius + 0.7;
+          const r = e.radius + 0.75;
           if (dx * dx + dz * dz <= r * r) {
-            e.contactCooldown = 0.3;
+            e.contactCooldown = 0.28;
             this.hitEnemy(e, guardDmg, false, dx, dz);
           }
         }
       }
     }
 
-    // Auto-throw blades (disabled only inside Safe Plaza exterior)
-    const inSafePlaza = this.area === 'exterior' && Math.hypot(this.heroX, this.heroZ - 12) < 5.6;
+    // Auto-throw blades (disabled only on Safe Plaza Gold Circle)
+    const inSafePlaza = this.area === 'exterior' && Math.hypot(this.heroX, this.heroZ - 13) < 6.0;
     const fireForge = (save.forgeLevels['fireRate'] ?? 0) * 0.1;
     const quickPerk = (this.perkStacks.get('quick_hands') ?? 0) * 0.22;
-    const fireRateMult = (1 + fireForge + quickPerk) * wep.fireRateMult;
+    const feverFire = this.feverTimer > 0 ? 0.45 : 0;
+    const furyFire = this.shrineId === 'fury' ? 0.35 : 0;
+    const fireRateMult = (1 + fireForge + quickPerk + feverFire + furyFire) * wep.fireRateMult;
     const throwRange = SIM_CONFIG.hero.throwRange * (1 + charDef.rangeBonus + this.momentum * 0.2);
 
     this.throwCooldown -= dt * fireRateMult;
@@ -1078,12 +1279,12 @@ export class BladeBuddyGame {
         const count = 1 + (this.perkStacks.get('twin_blades') ?? 0);
         const pierce = this.perkStacks.get('piercing') ?? 0;
         const bounce = this.perkStacks.get('ricochet') ?? 0;
-        const bigMult = 1 + (this.perkStacks.get('big_blades') ?? 0) * 0.3;
+        const bigMult = (1 + (this.perkStacks.get('big_blades') ?? 0) * 0.3) * (this.feverTimer > 0 ? 1.2 : 1.0);
 
         for (let i = 0; i < count; i++) {
           const offset = (i - (count - 1) / 2) * 0.18;
           const a = baseAngle + offset;
-          const critChance = SIM_CONFIG.hero.critChance + charDef.critBonus;
+          const critChance = SIM_CONFIG.hero.critChance + charDef.critBonus + (this.feverTimer > 0 ? 0.15 : 0);
           const isCrit = Math.random() < critChance;
           const baseDmg = this.computeBladeDamage(charDef, skDef, wep);
           const dmg = isCrit ? baseDmg * SIM_CONFIG.hero.critMult : baseDmg;
@@ -1105,22 +1306,43 @@ export class BladeBuddyGame {
       }
     }
 
-    // Spawning in Meadow / Castle
-    if (this.area === 'exterior' && this.questStage === 'meadow_waves') {
-      this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0) {
-        this.spawnTimer = Math.max(0.45, 1.05 - this.waveNumber * 0.12);
-        let activeEnemies = 0;
-        for (const e of this.enemies) if (e.active) activeEnemies++;
-        if (activeEnemies < 22) {
-          this.spawnEnemy(this.pickWaveEnemyType());
+    // Spawning in Meadow & Castle
+    if (this.area === 'exterior') {
+      if (this.questStage === 'meadow_waves') {
+        this.spawnTimer -= dt;
+        if (this.spawnTimer <= 0) {
+          this.spawnTimer = Math.max(0.45, 1.05 - this.waveNumber * 0.12);
+          let activeEnemies = 0;
+          for (const e of this.enemies) if (e.active) activeEnemies++;
+          if (activeEnemies < 22) {
+            this.spawnEnemy(this.pickWaveEnemyType());
+          }
         }
       }
-    } else if (this.area === 'castle' && this.dragonActive) {
-      this.updateDragonBoss(dt);
+      // Periodic Golden Loot Pinata Surprise!
+      this.pinataTimer -= dt;
+      if (this.pinataTimer <= 0) {
+        this.pinataTimer = 24;
+        this.spawnEnemy('pinata', (Math.random() - 0.5) * 18, -10 + (Math.random() - 0.5) * 8);
+        this.showToast('LOOT PINATA!', 'Chase down the Golden Pinata for Gems & Pie!');
+      }
+    } else {
+      if (this.dragonActive) {
+        this.updateDragonBoss(dt);
+      } else {
+        this.castleSpawnTimer -= dt;
+        if (this.castleSpawnTimer <= 0) {
+          this.castleSpawnTimer = 3.2;
+          let count = 0;
+          for (const e of this.enemies) if (e.active) count++;
+          if (count < 6) {
+            this.spawnEnemy(Math.random() < 0.5 ? 'knight' : 'drake', (Math.random() - 0.5) * 18, -14);
+          }
+        }
+      }
     }
 
-    // Update Projectiles (hit Enemies, Dragon Boss, and Destructible Crates/Chests!)
+    // Update Projectiles
     const hasBoomerang = (this.perkStacks.get('boomerang') ?? 0) > 0;
     for (const p of this.projectiles) {
       if (!p.active) continue;
@@ -1152,11 +1374,10 @@ export class BladeBuddyGame {
         continue;
       }
 
-      // Hit Dragon Boss
       if (this.area === 'castle' && this.dragonActive) {
         const ddx = this.dragonX - p.x;
         const ddz = this.dragonZ - p.z;
-        if (ddx * ddx + ddz * ddz <= 3.2 * 3.2 && !p.hitIds.has(-999)) {
+        if (ddx * ddx + ddz * ddz <= 3.3 * 3.3 && !p.hitIds.has(-999)) {
           p.hitIds.add(-999);
           this.damageDragon(p.damage, p.isCrit);
           if (p.pierceLeft > 0) p.pierceLeft -= 1;
@@ -1167,7 +1388,6 @@ export class BladeBuddyGame {
         }
       }
 
-      // Hit Destructible Crates & Treasure Chests
       let hitProp = false;
       for (const prop of this.world.props) {
         if (!prop.active || prop.area !== this.area) continue;
@@ -1180,7 +1400,6 @@ export class BladeBuddyGame {
       }
       if (hitProp) continue;
 
-      // Hit regular monsters
       for (const e of this.enemies) {
         if (!e.active || p.hitIds.has(e.id)) continue;
         const dx = e.x - p.x;
@@ -1190,6 +1409,12 @@ export class BladeBuddyGame {
           p.hitIds.add(e.id);
           this.hitEnemy(e, p.damage, p.isCrit, p.vx, p.vz);
           if ((this.perkStacks.get('frost_edge') ?? 0) > 0) e.chillTimer = 2.2;
+
+          // Chain Lightning Perk!
+          const zapStacks = this.perkStacks.get('chain_zap') ?? 0;
+          if (zapStacks > 0) {
+            this.triggerChainLightning(e, p.damage * (0.4 + zapStacks * 0.15), zapStacks + 1);
+          }
 
           if (p.bouncesLeft > 0) {
             p.bouncesLeft -= 1;
@@ -1217,7 +1442,7 @@ export class BladeBuddyGame {
       if (!e.active) continue;
       e.prevX = e.x;
       e.prevZ = e.z;
-      e.wobblePhase += dt * (e.kind === 'sprout' || e.kind === 'drake' ? 10 : 7.5);
+      e.wobblePhase += dt * (e.kind === 'sprout' || e.kind === 'drake' || e.kind === 'pinata' ? 10 : 7.5);
       if (e.flashTimer > 0) e.flashTimer = Math.max(0, e.flashTimer - dt);
       if (e.squashTimer > 0) e.squashTimer = Math.max(0, e.squashTimer - dt);
       if (e.contactCooldown > 0) e.contactCooldown = Math.max(0, e.contactCooldown - dt);
@@ -1228,7 +1453,20 @@ export class BladeBuddyGame {
       const dist = Math.hypot(dx, dz) || 1;
       const chillMult = e.chillTimer > 0 ? 0.6 : 1.0;
 
-      if (e.kind === 'zippy') {
+      if (e.kind === 'pinata') {
+        // Playful dodging Loot Pinata drops coins!
+        e.dashTimer -= dt;
+        if (e.dashTimer <= 0) {
+          e.dashTimer = 1.4;
+          const escapeA = Math.atan2(-dx, -dz) + (Math.random() - 0.5) * 1.4;
+          e.dashDirX = Math.sin(escapeA);
+          e.dashDirZ = Math.cos(escapeA);
+          this.spawnCoinBurst(e.x, e.z, 12, 1);
+        }
+        e.x = Math.max(-22, Math.min(22, e.x + e.dashDirX * e.speed * dt));
+        e.z = Math.max(-24, Math.min(2, e.z + e.dashDirZ * e.speed * dt));
+        e.facingYaw = Math.atan2(e.dashDirX, e.dashDirZ);
+      } else if (e.kind === 'zippy') {
         if (e.dashingLeft > 0) {
           e.dashingLeft -= dt;
           e.x += e.dashDirX * 13 * chillMult * dt;
@@ -1251,18 +1489,18 @@ export class BladeBuddyGame {
         e.z += (dz / dist) * e.speed * chillMult * dt;
       }
 
-      if (dist < e.radius + 0.72 && e.contactCooldown <= 0 && this.dashTimer <= 0) {
+      if (e.kind !== 'pinata' && dist < e.radius + 0.72 && e.contactCooldown <= 0 && this.dashTimer <= 0 && this.heroY < 0.8) {
         e.contactCooldown = 0.7;
         this.damageHero(e.damage);
       }
 
       if (this.area === 'exterior') {
         const pdx = e.x;
-        const pdz = e.z - 12;
+        const pdz = e.z - 13;
         const pDist = Math.hypot(pdx, pdz) || 1;
-        if (pDist < 6.4) {
-          e.x = (pdx / pDist) * 6.4;
-          e.z = 12 + (pdz / pDist) * 6.4;
+        if (pDist < 6.8) {
+          e.x = (pdx / pDist) * 6.8;
+          e.z = 13 + (pdz / pDist) * 6.8;
         }
       }
     }
@@ -1277,17 +1515,33 @@ export class BladeBuddyGame {
         ep.active = false;
         continue;
       }
-      if (this.dashTimer <= 0 && Math.hypot(ep.x - this.heroX, ep.z - this.heroZ) < 1.15) {
+      if (this.dashTimer <= 0 && this.heroY < 0.8 && Math.hypot(ep.x - this.heroX, ep.z - this.heroZ) < 1.15) {
         ep.active = false;
         this.damageHero(ep.damage);
         this.spawnPopParticles(this.heroX, 1.2, this.heroZ, TOKENS.hex.primaryOrange, 10);
       }
     }
 
+    // Update Meteor Warning Strikes (Phase 2/3 Dragon!)
+    for (const met of this.meteors) {
+      if (!met.active) continue;
+      met.timer -= dt;
+      if (met.timer <= 0) {
+        met.active = false;
+        audioSystem.playExplosion();
+        this.spawnShockwave(met.x, met.z, met.radius, TOKENS.hex.primaryOrange);
+        this.spawnPopParticles(met.x, 1.2, met.z, TOKENS.hex.primaryOrange, 18);
+        if (this.dashTimer <= 0 && this.heroY < 0.8 && Math.hypot(this.heroX - met.x, this.heroZ - met.z) <= met.radius) {
+          this.damageHero(met.damage);
+        }
+      }
+    }
+
     // Update Coins
     const magPerk = 1 + (this.perkStacks.get('magnet') ?? 0) * 0.55;
     const pupMag = skDef.id === 'pup_bot' ? 1.3 : 1.0;
-    const pickupRadius = SIM_CONFIG.hero.pickupRadius * magPerk * pupMag;
+    const shrineMag = this.shrineId === 'magnet' ? 5.0 : 1.0;
+    const pickupRadius = SIM_CONFIG.hero.pickupRadius * magPerk * pupMag * shrineMag;
 
     for (const c of this.coins) {
       if (!c.active) continue;
@@ -1305,8 +1559,8 @@ export class BladeBuddyGame {
       if (dist < pickupRadius && c.y <= 0.85) c.magnetized = true;
 
       if (c.magnetized) {
-        c.x += (dx / dist) * 21 * dt;
-        c.z += (dz / dist) * 21 * dt;
+        c.x += (dx / dist) * 23 * dt;
+        c.z += (dz / dist) * 23 * dt;
         c.y += (1.1 - c.y) * Math.min(1, dt * 10);
       } else {
         c.vy -= 18 * dt;
@@ -1320,7 +1574,7 @@ export class BladeBuddyGame {
           c.vz *= 0.72;
         }
       }
-      if (dist < 1.1) {
+      if (dist < 1.15) {
         c.active = false;
         audioSystem.playCoinDing();
         save.coins += c.value;
@@ -1328,7 +1582,7 @@ export class BladeBuddyGame {
       }
     }
 
-    // Update Food Drops (auto-eat if injured, else store in Food Bag!)
+    // Update Food Drops
     for (const f of this.foodDrops) {
       if (!f.active) continue;
       f.life -= dt;
@@ -1347,8 +1601,7 @@ export class BladeBuddyGame {
         f.vx *= 0.7;
         f.vz *= 0.7;
       }
-
-      if (Math.hypot(this.heroX - f.x, this.heroZ - f.z) < 1.8) {
+      if (Math.hypot(this.heroX - f.x, this.heroZ - f.z) < 1.9) {
         f.active = false;
         if (this.hp < this.maxHp * 0.92) {
           this.applyFoodEffect(f.kind);
@@ -1361,7 +1614,7 @@ export class BladeBuddyGame {
       }
     }
 
-    // Particles & Damage Pops
+    // Particles, Shockwaves, Lightning Arcs, Damage Pops
     for (const pt of this.particles) {
       if (!pt.active) continue;
       pt.life -= dt;
@@ -1379,6 +1632,18 @@ export class BladeBuddyGame {
       }
     }
 
+    for (const sw of this.shockwaves) {
+      if (!sw.active) continue;
+      sw.life -= dt;
+      if (sw.life <= 0) sw.active = false;
+    }
+
+    for (const la of this.lightningArcs) {
+      if (!la.active) continue;
+      la.life -= dt;
+      if (la.life <= 0) la.active = false;
+    }
+
     for (const dp of this.damagePops) {
       if (!dp.active) continue;
       dp.life -= dt;
@@ -1387,13 +1652,123 @@ export class BladeBuddyGame {
     }
   }
 
+  private updateWorldInteractions(
+    dt: number,
+    charDef: (typeof CHARACTERS)[number],
+    skDef: (typeof SIDEKICKS)[number],
+    wep: (typeof BLADE_WEAPONS)[number]
+  ): void {
+    // 1. Boost Launch Pads!
+    if (this.heroY <= 0.05) {
+      for (const bp of this.world.boostPads) {
+        if (bp.area !== this.area) continue;
+        if (Math.hypot(this.heroX - bp.x, this.heroZ - bp.z) < 1.55) {
+          this.heroVy = 11.8;
+          this.heroY = 0.2;
+          this.dashDirX = bp.dirX;
+          this.dashDirZ = bp.dirZ;
+          this.dashTimer = 0.36;
+          audioSystem.playSpring();
+          this.spawnShockwave(bp.x, bp.z, 3.2, TOKENS.hex.cyan);
+          this.spawnPopParticles(bp.x, 0.8, bp.z, TOKENS.hex.actionGreen, 12);
+          break;
+        }
+      }
+    }
+
+    // 2. Healing Fountains!
+    for (const f of this.world.fountains) {
+      if (f.area !== this.area) continue;
+      if (Math.hypot(this.heroX - f.x, this.heroZ - f.z) < 2.6 && this.hp < this.maxHp) {
+        this.fountainTick -= dt;
+        if (this.fountainTick <= 0) {
+          this.fountainTick = 0.6;
+          this.hp = Math.min(this.maxHp, this.hp + 12);
+          this.happyTimer = 0.8;
+          this.spawnDamagePop(this.heroX, 2.5, this.heroZ, '+12 HP', false);
+          this.spawnPopParticles(this.heroX, 1.3, this.heroZ, TOKENS.hex.actionGreen, 8);
+        }
+      }
+    }
+
+    // 3. Power Shrines!
+    for (const s of this.world.shrines) {
+      if (s.area !== this.area || s.cooldown > 0) continue;
+      if (Math.hypot(this.heroX - s.x, this.heroZ - s.z) < 2.2) {
+        s.cooldown = 22;
+        this.shrineId = s.id;
+        this.shrineTimer = 12;
+        audioSystem.playFever();
+        this.spawnShockwave(s.x, s.z, 5.2, s.colorHex);
+        this.spawnCoinBurst(s.x, s.z, 60, 4);
+        this.showToast(`${s.label}!`, '12 seconds of Shrine Power unleashed!');
+      }
+    }
+
+    // Storm Shrine lightning aura!
+    if (this.shrineId === 'lightning') {
+      this.shrineStormTick -= dt;
+      if (this.shrineStormTick <= 0) {
+        this.shrineStormTick = 0.45;
+        const dmg = this.computeBladeDamage(charDef, skDef, wep) * 0.9;
+        const near = this.findNearestEnemyFrom(this.heroX, this.heroZ, 12, new Set<number>());
+        if (near) {
+          this.spawnLightningArc(this.heroX, this.heroZ, near.x, near.z);
+          this.hitEnemy(near, dmg, false, near.x - this.heroX, near.z - this.heroZ);
+          audioSystem.playLightning();
+        }
+      }
+    }
+
+    // 4. Castle Banquet Table Auto-Feast!
+    if (this.area === 'castle' && this.banquetCooldown <= 0) {
+      if (Math.abs(this.heroX + 23) < 3.8 && Math.abs(this.heroZ) < 7.5) {
+        this.banquetCooldown = 11;
+        this.applyFoodEffect('drumstick');
+        this.showToast('BANQUET FEAST!', 'Grabbed a hot Roast off the King’s Table!');
+      }
+    }
+
+    // 5. Castle Floor Spike Traps!
+    if (this.area === 'castle' && this.heroY < 0.8 && this.dashTimer <= 0) {
+      for (const trap of this.world.floorTraps) {
+        if (trap.state === 'active') {
+          if (Math.abs(this.heroX - trap.x) < 1.45 && Math.abs(this.heroZ - trap.z) < 1.45 && this.trapDamageCooldown <= 0) {
+            this.trapDamageCooldown = 0.7;
+            this.damageHero(14);
+          }
+          for (const e of this.enemies) {
+            if (!e.active || e.contactCooldown > 0) continue;
+            if (Math.abs(e.x - trap.x) < 1.55 && Math.abs(e.z - trap.z) < 1.55) {
+              e.contactCooldown = 0.6;
+              this.hitEnemy(e, 26, false, 0, 1);
+            }
+          }
+        }
+      }
+    }
+  }
+
   private updateDragonBoss(dt: number): void {
     if (this.dragonFlash > 0) this.dragonFlash = Math.max(0, this.dragonFlash - dt);
     if (this.dragonRoarTimer > 0) this.dragonRoarTimer = Math.max(0, this.dragonRoarTimer - dt);
 
-    this.dragonFlyAngle += dt * 0.85;
-    this.dragonX = Math.sin(this.dragonFlyAngle) * 10;
-    this.dragonZ = -9 + Math.cos(this.dragonFlyAngle * 1.4) * 5;
+    const hpRatio = this.dragonHp / Math.max(1, this.dragonMaxHp);
+    const prevPhase = this.dragonPhase;
+    this.dragonPhase = hpRatio < 0.3 ? 3 : hpRatio < 0.65 ? 2 : 1;
+    if (this.dragonPhase > prevPhase) {
+      audioSystem.playBossRoar();
+      this.dragonRoarTimer = 1.0;
+      this.showToast(
+        this.dragonPhase === 2 ? 'DRAGON ENRAGED! (METEORS)' : 'FINAL DRAGON FURY!',
+        this.dragonPhase === 2 ? 'Watch for red target circles!' : 'Dodge the Inferno Spiral!'
+      );
+    }
+
+    const flySpeed = this.dragonPhase === 3 ? 1.25 : 0.9;
+    this.dragonFlyAngle += dt * flySpeed;
+    this.dragonX = Math.sin(this.dragonFlyAngle) * 11.5;
+    this.dragonZ = -10 + Math.cos(this.dragonFlyAngle * 1.4) * 5.5;
     this.dragonRig.root.position.set(this.dragonX, 0, this.dragonZ);
 
     const dx = this.heroX - this.dragonX;
@@ -1401,13 +1776,15 @@ export class BladeBuddyGame {
     this.dragonRig.root.rotation.y = Math.atan2(dx, dz);
     this.dragonRig.update(dt, this.dragonFlash, this.dragonRoarTimer > 0);
 
+    // Attack 1: Fireball Fan / Phase 3 Radial Spiral
     this.dragonAttackTimer -= dt;
     if (this.dragonAttackTimer <= 0) {
-      this.dragonAttackTimer = 2.0;
+      this.dragonAttackTimer = this.dragonPhase === 3 ? 1.5 : 2.0;
       this.dragonRoarTimer = 0.45;
       const baseA = Math.atan2(dx, dz);
-      for (let i = -2; i <= 2; i++) {
-        const a = baseA + i * 0.22;
+      const count = this.dragonPhase === 3 ? 8 : 5;
+      for (let i = 0; i < count; i++) {
+        const a = this.dragonPhase === 3 ? baseA + (i / count) * Math.PI * 2 : baseA + (i - 2) * 0.22;
         const slot = this.enemyProjs.find((ep) => !ep.active);
         if (!slot) break;
         slot.active = true;
@@ -1419,11 +1796,29 @@ export class BladeBuddyGame {
         slot.damage = 16;
         slot.life = 4.0;
       }
-      // Also periodically summon a Baby Wyvern minion
       let activeCount = 0;
       for (const e of this.enemies) if (e.active) activeCount++;
-      if (activeCount < 4) {
-        this.spawnEnemy('drake', this.dragonX + (Math.random() - 0.5) * 6, this.dragonZ + 3);
+      if (activeCount < 5) {
+        this.spawnEnemy(Math.random() < 0.4 ? 'knight' : 'drake', this.dragonX + (Math.random() - 0.5) * 6, this.dragonZ + 4);
+      }
+    }
+
+    // Attack 2 (Phase 2 & 3): Meteor Rain Warning Circles!
+    if (this.dragonPhase >= 2) {
+      this.dragonMeteorTimer -= dt;
+      if (this.dragonMeteorTimer <= 0) {
+        this.dragonMeteorTimer = this.dragonPhase === 3 ? 3.2 : 4.4;
+        for (let i = 0; i < 4; i++) {
+          const slot = this.meteors.find((m) => !m.active);
+          if (!slot) break;
+          slot.active = true;
+          slot.x = i === 0 ? this.heroX : this.heroX + (Math.random() - 0.5) * 12;
+          slot.z = i === 0 ? this.heroZ : this.heroZ + (Math.random() - 0.5) * 12;
+          slot.maxTimer = 1.15;
+          slot.timer = slot.maxTimer;
+          slot.radius = 2.6;
+          slot.damage = 18;
+        }
       }
     }
   }
@@ -1432,6 +1827,7 @@ export class BladeBuddyGame {
     if (!this.dragonActive) return;
     this.dragonHp -= amount;
     this.dragonFlash = 0.1;
+    this.registerComboHit();
     audioSystem.playHitPop(isCrit);
     this.spawnDamagePop(this.dragonX, 5.2, this.dragonZ, `${Math.round(amount)}${isCrit ? '!' : ''}`, isCrit);
     this.spawnPopParticles(this.dragonX, 2.8, this.dragonZ, TOKENS.hex.primaryOrange, 8);
@@ -1442,16 +1838,19 @@ export class BladeBuddyGame {
 
     if (this.dragonHp <= 0) {
       this.dragonActive = false;
+      this.dragonSlainThisRun = true;
       this.dragonRig.root.visible = false;
+      for (const m of this.meteors) m.active = false;
       audioSystem.playBossRoar();
-      this.spawnPopParticles(this.dragonX, 3.0, this.dragonZ, TOKENS.hex.rewardGold, 36);
-      this.spawnCoinBurst(this.dragonX, this.dragonZ, 380, 12);
+      this.spawnShockwave(this.dragonX, this.dragonZ, 9.0, TOKENS.hex.rewardGold);
+      this.spawnPopParticles(this.dragonX, 3.0, this.dragonZ, TOKENS.hex.rewardGold, 40);
+      this.spawnCoinBurst(this.dragonX, this.dragonZ, 420, 14);
       this.spawnFoodDrop(this.dragonX, this.dragonZ, 'pie');
 
       const save = saveSystem.get();
-      save.gems += 12;
+      save.gems += 15;
       save.dragonsSlain += 1;
-      save.coins += 300;
+      save.coins += 350;
       if (this.currentZone.id === 'meadow' && !save.unlockedZones.includes('sugar')) {
         save.unlockedZones.push('sugar');
       } else if (this.currentZone.id === 'sugar' && !save.unlockedZones.includes('lava')) {
@@ -1469,14 +1868,46 @@ export class BladeBuddyGame {
     }
   }
 
-  private damageProp(prop: { active: boolean; isChest: boolean; x: number; z: number; hp: number; mesh: THREE.Group }, dmg: number): void {
+  private damageProp(
+    prop: { active: boolean; isChest: boolean; isTnt: boolean; x: number; z: number; hp: number; mesh: THREE.Group },
+    dmg: number
+  ): void {
     prop.hp -= dmg;
     audioSystem.playCrateSmash();
-    this.spawnPopParticles(prop.x, 1.0, prop.z, prop.isChest ? TOKENS.hex.rewardGold : TOKENS.hex.wood, 8);
+    this.spawnPopParticles(prop.x, 1.0, prop.z, prop.isTnt ? TOKENS.hex.bannerRed : prop.isChest ? TOKENS.hex.rewardGold : TOKENS.hex.wood, 8);
     if (prop.hp <= 0) {
       prop.active = false;
       prop.mesh.visible = false;
-      this.spawnCoinBurst(prop.x, prop.z, prop.isChest ? 90 : 35, prop.isChest ? 5 : 3);
+
+      if (prop.isTnt) {
+        // KABOOM!! Chain Explosion!
+        audioSystem.playExplosion();
+        this.spawnShockwave(prop.x, prop.z, 6.8, TOKENS.hex.primaryOrange);
+        this.spawnPopParticles(prop.x, 1.2, prop.z, TOKENS.hex.primaryOrange, 26);
+        this.spawnDamagePop(prop.x, 2.8, prop.z, 'KABOOM!', true);
+        this.triggerCameraPunch(0.2, 0.28);
+
+        for (const e of this.enemies) {
+          if (!e.active) continue;
+          const dx = e.x - prop.x;
+          const dz = e.z - prop.z;
+          if (dx * dx + dz * dz <= 6.8 * 6.8) {
+            this.hitEnemy(e, 140, true, dx, dz);
+          }
+        }
+        if (this.area === 'castle' && this.dragonActive && Math.hypot(this.dragonX - prop.x, this.dragonZ - prop.z) <= 7.5) {
+          this.damageDragon(180, true);
+        }
+        for (const other of this.world.props) {
+          if (!other.active || other.area !== this.area || other === prop) continue;
+          if (Math.hypot(other.x - prop.x, other.z - prop.z) <= 6.2) {
+            this.damageProp(other, 60);
+          }
+        }
+        return;
+      }
+
+      this.spawnCoinBurst(prop.x, prop.z, prop.isChest ? 105 : 40, prop.isChest ? 5 : 3);
       if (prop.isChest) {
         saveSystem.get().gems += 3;
         this.spawnFoodDrop(prop.x, prop.z, Math.random() < 0.5 ? 'pie' : 'drumstick');
@@ -1485,6 +1916,33 @@ export class BladeBuddyGame {
         this.spawnFoodDrop(prop.x, prop.z, Math.random() < 0.35 ? 'drumstick' : 'apple');
       }
       saveSystem.markDirty();
+    }
+  }
+
+  private triggerChainLightning(source: EnemySlot, dmg: number, jumps: number): void {
+    const visited = new Set<number>([source.id]);
+    let curX = source.x;
+    let curZ = source.z;
+    for (let j = 0; j < jumps; j++) {
+      const next = this.findNearestEnemyFrom(curX, curZ, 8.5, visited);
+      if (!next) break;
+      visited.add(next.id);
+      this.spawnLightningArc(curX, curZ, next.x, next.z);
+      this.hitEnemy(next, dmg, false, next.x - curX, next.z - curZ);
+      curX = next.x;
+      curZ = next.z;
+      if (j === 0) audioSystem.playLightning();
+    }
+  }
+
+  private registerComboHit(): void {
+    this.comboCount += 1;
+    this.comboTimer = 3.2;
+    if (this.comboCount > 0 && this.comboCount % 15 === 0) {
+      this.feverTimer = 9.0;
+      audioSystem.playFever();
+      this.spawnShockwave(this.heroX, this.heroZ, 4.8, TOKENS.hex.rewardGold);
+      this.showToast(`COMBO x${this.comboCount} FEVER!`, 'BLAZING SPEED & POWER FOR 9s!');
     }
   }
 
@@ -1504,6 +1962,30 @@ export class BladeBuddyGame {
     slot.life = 28;
   }
 
+  private spawnShockwave(x: number, z: number, maxRadius: number, colorHex: number): void {
+    const slot = this.shockwaves.find((s) => !s.active);
+    if (!slot) return;
+    slot.active = true;
+    slot.x = x;
+    slot.y = 0.14;
+    slot.z = z;
+    slot.maxLife = 0.36;
+    slot.life = slot.maxLife;
+    slot.maxRadius = maxRadius;
+    slot.colorHex = colorHex;
+  }
+
+  private spawnLightningArc(x1: number, z1: number, x2: number, z2: number): void {
+    const slot = this.lightningArcs.find((l) => !l.active);
+    if (!slot) return;
+    slot.active = true;
+    slot.x1 = x1;
+    slot.z1 = z1;
+    slot.x2 = x2;
+    slot.z2 = z2;
+    slot.life = 0.14;
+  }
+
   private computeBladeDamage(
     charDef: (typeof CHARACTERS)[number],
     skDef: (typeof SIDEKICKS)[number],
@@ -1514,10 +1996,12 @@ export class BladeBuddyGame {
     const bigPerk = (this.perkStacks.get('big_blades') ?? 0) * 0.2;
     const skBonus = skDef.id === 'ember_sprite' ? 0.2 : 0;
     const momBonus = this.momentum * (charDef.id === 'blade_kid' ? 0.45 : 0.35);
+    const feverBonus = this.feverTimer > 0 ? 0.35 : 0;
+    const furyBonus = this.shrineId === 'fury' ? 0.45 : 0;
     const ascendMult = 1 + save.ascendCount * 0.5;
     return (
       SIM_CONFIG.hero.baseDamage *
-      (1 + dmgForge + bigPerk + skBonus + momBonus + this.foodBuffDmg) *
+      (1 + dmgForge + bigPerk + skBonus + momBonus + this.foodBuffDmg + feverBonus + furyBonus) *
       wep.damageMult *
       ascendMult
     );
@@ -1526,14 +2010,16 @@ export class BladeBuddyGame {
   private pickWaveEnemyType(): EnemyTypeId {
     const r = Math.random();
     if (this.waveNumber === 1) {
-      if (r < 0.55) return 'gloop';
-      if (r < 0.8) return 'sprout';
-      return 'drake';
+      if (r < 0.42) return 'gloop';
+      if (r < 0.65) return 'sprout';
+      if (r < 0.84) return 'drake';
+      return 'knight';
     }
-    if (r < 0.28) return 'gloop';
-    if (r < 0.48) return 'sprout';
-    if (r < 0.66) return 'splitty';
-    if (r < 0.82) return 'boulder';
+    if (r < 0.22) return 'gloop';
+    if (r < 0.38) return 'sprout';
+    if (r < 0.54) return 'splitty';
+    if (r < 0.68) return 'boulder';
+    if (r < 0.82) return 'knight';
     if (r < 0.92) return 'zippy';
     return 'drake';
   }
@@ -1591,7 +2077,7 @@ export class BladeBuddyGame {
     let z = customZ;
     if (x === undefined || z === undefined) {
       const a = Math.random() * Math.PI * 2;
-      const dist = 15 + Math.random() * 7;
+      const dist = 14 + Math.random() * 8;
       x = Math.max(-23, Math.min(23, this.heroX + Math.cos(a) * dist));
       z = Math.max(-26, Math.min(4, this.heroZ + Math.sin(a) * dist));
     }
@@ -1613,7 +2099,9 @@ export class BladeBuddyGame {
     slot.squashTimer = 0;
     slot.contactCooldown = 0.25;
     slot.chillTimer = 0;
-    slot.dashTimer = 2.0;
+    slot.dashTimer = 1.6;
+    slot.dashDirX = 1;
+    slot.dashDirZ = 0;
     slot.dashingLeft = 0;
   }
 
@@ -1632,7 +2120,7 @@ export class BladeBuddyGame {
     if (!slot) return;
     slot.active = true;
     slot.x = x;
-    slot.y = 1.15;
+    slot.y = 1.15 + this.heroY;
     slot.z = z;
     slot.prevX = x;
     slot.prevZ = z;
@@ -1653,6 +2141,7 @@ export class BladeBuddyGame {
     e.hp -= damage;
     e.flashTimer = 0.1;
     e.squashTimer = 0.18;
+    this.registerComboHit();
 
     const len = Math.hypot(vx, vz) || 1;
     const kb = e.kind === 'golem' ? 0.25 : 0.65;
@@ -1660,12 +2149,12 @@ export class BladeBuddyGame {
     e.z += (vz / len) * kb;
 
     audioSystem.playHitPop(isCrit);
-    this.spawnDamagePop(e.x, e.kind === 'golem' ? 3.4 : 2.0, e.z, `${Math.round(damage)}${isCrit ? '!' : ''}`, isCrit);
+    this.spawnDamagePop(e.x, e.kind === 'golem' ? 3.4 : 2.1, e.z, `${Math.round(damage)}${isCrit ? '!' : ''}`, isCrit);
     this.spawnPopParticles(e.x, 1.0, e.z, isCrit ? TOKENS.hex.rewardGold : TOKENS.hex.cyan, 6);
 
     if (isCrit) {
-      this.hitstopTimer = 0.04;
-      this.triggerCameraPunch(0.09, 0.12);
+      this.hitstopTimer = 0.035;
+      this.triggerCameraPunch(0.08, 0.12);
     }
 
     if (e.hp <= 0) {
@@ -1685,12 +2174,31 @@ export class BladeBuddyGame {
       const skCoin = skDef.id === 'gold_slime' ? 0.25 : 0;
       const coinMult = 1 + coinForge + kingPerk + charDef.coinBonus + skCoin;
 
-      this.spawnPopParticles(e.x, 0.9, e.z, TOKENS.hex.rewardGold, e.kind === 'golem' ? 22 : 10);
+      this.spawnPopParticles(e.x, 0.9, e.z, TOKENS.hex.rewardGold, e.kind === 'golem' || e.kind === 'pinata' ? 24 : 10);
       this.spawnPopParticles(e.x, 0.9, e.z, stats.colorHex, 6);
-      this.spawnCoinBurst(e.x, e.z, Math.round(stats.coinValue * coinMult), e.kind === 'golem' ? 6 : 2);
-      if (Math.random() < 0.22 || e.kind === 'golem') {
+      this.spawnCoinBurst(e.x, e.z, Math.round(stats.coinValue * coinMult), e.kind === 'pinata' ? 10 : e.kind === 'golem' ? 6 : 2);
+      if (e.kind === 'pinata') {
+        save.gems += 5;
+        this.spawnFoodDrop(e.x, e.z, 'pie');
+        this.spawnDamagePop(e.x, 2.8, e.z, '+5 GEMS!', true);
+      } else if (Math.random() < 0.22 || e.kind === 'golem' || e.kind === 'knight') {
         this.spawnFoodDrop(e.x, e.z, e.kind === 'golem' ? 'drumstick' : 'apple');
       }
+
+      // Pop Rockets Perk explosion!
+      const blastStacks = this.perkStacks.get('blast_pop') ?? 0;
+      if (blastStacks > 0) {
+        this.spawnShockwave(e.x, e.z, 3.8, TOKENS.hex.dangerPink);
+        for (const other of this.enemies) {
+          if (!other.active) continue;
+          const odx = other.x - e.x;
+          const odz = other.z - e.z;
+          if (odx * odx + odz * odz <= 3.8 * 3.8) {
+            other.hp -= 18 * blastStacks;
+          }
+        }
+      }
+
       this.grantXp(stats.xpValue);
 
       if (e.kind === 'splitty') {
@@ -1700,20 +2208,19 @@ export class BladeBuddyGame {
 
       if (e.kind === 'golem') {
         this.questStage = 'enter_castle';
-        this.world.setGateOpen(true);
         audioSystem.playPortalWhoosh();
-        this.showToast('CASTLE GATE UNLOCKED!', 'Run north into the glowing Castle Gate to face the Dragon!');
+        this.showToast('GATEKEEPER DEFEATED!', 'Run north into the glowing Castle Gate to slay the Dragon!');
       } else if (this.questStage === 'meadow_waves' && this.waveKills >= this.waveGoal) {
         if (this.waveNumber < this.currentZone.wavesBeforeCastle) {
           this.waveNumber += 1;
           this.waveKills = 0;
           this.waveGoal += 4;
-          this.showToast(`WAVE ${this.waveNumber}!`, 'Stronger monsters incoming!');
+          this.showToast(`WAVE ${this.waveNumber}!`, 'Knights & Monsters surge forward!');
         } else {
           this.questStage = 'gatekeeper';
-          this.spawnEnemy('golem', 0, -20);
+          this.spawnEnemy('golem', 0, -19);
           audioSystem.playBossRoar();
-          this.showToast(`${this.currentZone.golemName.toUpperCase()}!`, 'Defeat the Gatekeeper to open the Castle!');
+          this.showToast(`${this.currentZone.golemName.toUpperCase()}!`, 'Crush the Titan or storm straight into the Castle!');
         }
       }
     }
@@ -1788,6 +2295,7 @@ export class BladeBuddyGame {
       this.hp = Math.min(this.maxHp, this.hp + 25);
       this.happyTimer = 1.0;
       audioSystem.playLevelUp();
+      this.spawnShockwave(this.heroX, this.heroZ, 4.5, TOKENS.hex.rewardGold);
       this.spawnPopParticles(this.heroX, 1.5, this.heroZ, TOKENS.hex.rewardGold, 22);
 
       this.rollPerks();
@@ -1836,8 +2344,12 @@ export class BladeBuddyGame {
     const ix = this.prevHeroX + (this.heroX - this.prevHeroX) * alpha;
     const iz = this.prevHeroZ + (this.heroZ - this.prevHeroZ) * alpha;
 
-    this.hero.root.position.set(ix, 0, iz);
-    this.hero.bodyPivot.rotation.y = this.heroYaw;
+    this.hero.root.position.set(ix, this.heroY, iz);
+    if (this.cycloneSpinTimer > 0) {
+      this.hero.bodyPivot.rotation.y += dt * 28;
+    } else {
+      this.hero.bodyPivot.rotation.y = this.heroYaw;
+    }
     this.hero.updateAnimation(
       dt,
       this.heroMoveRatio,
@@ -1847,11 +2359,21 @@ export class BladeBuddyGame {
       this.dashTimer > 0
     );
 
+    if (this.feverTimer > 0 || this.shrineTimer > 0) {
+      this.heroAuraRing.visible = true;
+      this.heroAuraRing.rotation.z += dt * 4;
+      (this.heroAuraRing.material as THREE.MeshBasicMaterial).color.setHex(
+        this.feverTimer > 0 ? TOKENS.hex.rewardGold : TOKENS.hex.cyan
+      );
+    } else {
+      this.heroAuraRing.visible = false;
+    }
+
     const d = SIM_CONFIG.camera.distance;
     const h = SIM_CONFIG.camera.height;
     this.camDesired.set(
       ix + Math.sin(this.camYaw) * d,
-      h,
+      h + this.heroY * 0.4,
       iz + Math.cos(this.camYaw) * d
     );
     this.camera.position.lerp(this.camDesired, Math.min(1, dt * SIM_CONFIG.camera.followSmooth));
@@ -1863,7 +2385,7 @@ export class BladeBuddyGame {
 
     this.camTarget.set(
       ix - Math.sin(this.camYaw) * 4.5,
-      1.4,
+      1.4 + this.heroY * 0.35,
       iz - Math.cos(this.camYaw) * 4.5
     );
     this.camera.lookAt(this.camTarget);
@@ -1874,57 +2396,100 @@ export class BladeBuddyGame {
     this.syncCoinInstances(alpha);
     this.syncFoodInstances();
     this.syncParticleInstances();
+    this.syncFxInstances();
     this.projectOverlays();
 
     this.renderer.render(this.scene, this.camera);
   }
 
   private syncEnemyInstances(alpha: number): void {
-    let idx = 0;
+    let slimeIdx = 0;
+    let armorIdx = 0;
+    let flyerIdx = 0;
+    let shadowIdx = 0;
+
     for (const e of this.enemies) {
       if (!e.active) continue;
       const ex = e.prevX + (e.x - e.prevX) * alpha;
       const ez = e.prevZ + (e.z - e.prevZ) * alpha;
-      const baseScale = e.kind === 'golem' ? 2.2 : e.kind === 'boulder' ? 1.35 : e.kind === 'sprout' ? 0.78 : 1.0;
+      const isArmor = e.kind === 'boulder' || e.kind === 'knight' || e.kind === 'golem';
+      const isFlyer = e.kind === 'drake' || e.kind === 'zippy';
 
-      const hover = e.kind === 'drake' ? 1.2 + Math.sin(e.wobblePhase) * 0.35 : 0;
-      const hop = e.kind === 'drake' ? 0 : Math.abs(Math.sin(e.wobblePhase)) * 0.25 * baseScale;
+      const baseScale =
+        e.kind === 'golem' ? 1.75 : e.kind === 'boulder' ? 1.0 : e.kind === 'knight' ? 0.92 : e.kind === 'pinata' ? 1.25 : e.kind === 'sprout' ? 0.78 : 1.0;
+
+      const hover = isFlyer ? 1.2 + Math.sin(e.wobblePhase) * 0.35 : 0;
+      const hop = isFlyer ? 0 : Math.abs(Math.sin(e.wobblePhase)) * 0.25 * baseScale;
       const squash = e.squashTimer > 0 ? 0.22 : Math.sin(e.wobblePhase) * 0.08;
       const sx = baseScale * (1 + squash);
       const sy = baseScale * (1 - squash);
       const sz = baseScale * (1 + squash);
 
-      this.dummyPos.set(ex, 0.76 * sy + hop + hover, ez);
+      const yPos = (isArmor ? 0.88 : 0.76) * sy + hop + hover;
+      this.dummyPos.set(ex, yPos, ez);
       this.dummyEuler.set(0, e.facingYaw, 0);
       this.dummyQuat.setFromEuler(this.dummyEuler);
       this.dummyScale.set(sx, sy, sz);
       this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
-      this.enemyMesh.setMatrixAt(idx, this.dummyMat);
 
       const colorHex =
-        e.flashTimer > 0 ? 0xffffff : e.chillTimer > 0 ? TOKENS.hex.cyan : ENEMY_STATS[e.kind].colorHex;
+        e.flashTimer > 0
+          ? 0xffffff
+          : e.chillTimer > 0
+            ? TOKENS.hex.cyan
+            : e.kind === 'pinata'
+              ? (Math.floor(this.elapsedSec * 8) % 2 === 0 ? TOKENS.hex.rewardGold : TOKENS.hex.dangerPink)
+              : ENEMY_STATS[e.kind].colorHex;
       this.dummyColor.setHex(colorHex);
-      this.enemyMesh.setColorAt(idx, this.dummyColor);
 
-      this.dummyScale.set(sx * 1.08, sy * 1.08, sz * 1.08);
-      this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
-      this.enemyOutlineMesh.setMatrixAt(idx, this.dummyMat);
+      if (isArmor) {
+        this.armorMesh.setMatrixAt(armorIdx, this.dummyMat);
+        this.armorMesh.setColorAt(armorIdx, this.dummyColor);
+        this.dummyScale.set(sx * 1.08, sy * 1.08, sz * 1.08);
+        this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
+        this.armorOutlineMesh.setMatrixAt(armorIdx, this.dummyMat);
+        armorIdx++;
+      } else if (isFlyer) {
+        this.flyerMesh.setMatrixAt(flyerIdx, this.dummyMat);
+        this.flyerMesh.setColorAt(flyerIdx, this.dummyColor);
+        this.dummyScale.set(sx * 1.08, sy * 1.08, sz * 1.08);
+        this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
+        this.flyerOutlineMesh.setMatrixAt(flyerIdx, this.dummyMat);
+        flyerIdx++;
+      } else {
+        this.slimeMesh.setMatrixAt(slimeIdx, this.dummyMat);
+        this.slimeMesh.setColorAt(slimeIdx, this.dummyColor);
+        this.dummyScale.set(sx * 1.08, sy * 1.08, sz * 1.08);
+        this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
+        this.slimeOutlineMesh.setMatrixAt(slimeIdx, this.dummyMat);
+        slimeIdx++;
+      }
 
       this.dummyPos.set(ex, 0.04, ez);
       this.dummyQuat.identity();
       const sh = baseScale * Math.max(0.65, 1 - hop * 0.4);
       this.dummyScale.set(sh, 1, sh);
       this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
-      this.enemyShadowMesh.setMatrixAt(idx, this.dummyMat);
-
-      idx++;
+      this.enemyShadowMesh.setMatrixAt(shadowIdx++, this.dummyMat);
     }
-    this.enemyMesh.count = idx;
-    this.enemyOutlineMesh.count = idx;
-    this.enemyShadowMesh.count = idx;
-    this.enemyMesh.instanceMatrix.needsUpdate = true;
-    if (this.enemyMesh.instanceColor) this.enemyMesh.instanceColor.needsUpdate = true;
-    this.enemyOutlineMesh.instanceMatrix.needsUpdate = true;
+
+    this.slimeMesh.count = slimeIdx;
+    this.slimeOutlineMesh.count = slimeIdx;
+    this.armorMesh.count = armorIdx;
+    this.armorOutlineMesh.count = armorIdx;
+    this.flyerMesh.count = flyerIdx;
+    this.flyerOutlineMesh.count = flyerIdx;
+    this.enemyShadowMesh.count = shadowIdx;
+
+    this.slimeMesh.instanceMatrix.needsUpdate = true;
+    if (this.slimeMesh.instanceColor) this.slimeMesh.instanceColor.needsUpdate = true;
+    this.slimeOutlineMesh.instanceMatrix.needsUpdate = true;
+    this.armorMesh.instanceMatrix.needsUpdate = true;
+    if (this.armorMesh.instanceColor) this.armorMesh.instanceColor.needsUpdate = true;
+    this.armorOutlineMesh.instanceMatrix.needsUpdate = true;
+    this.flyerMesh.instanceMatrix.needsUpdate = true;
+    if (this.flyerMesh.instanceColor) this.flyerMesh.instanceColor.needsUpdate = true;
+    this.flyerOutlineMesh.instanceMatrix.needsUpdate = true;
     this.enemyShadowMesh.instanceMatrix.needsUpdate = true;
   }
 
@@ -1944,7 +2509,7 @@ export class BladeBuddyGame {
       this.dummyScale.set(s, s, s);
       this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
       this.bladeMesh.setMatrixAt(idx, this.dummyMat);
-      this.dummyColor.setHex(p.isCrit ? TOKENS.hex.rewardGold : wep.colorHex);
+      this.dummyColor.setHex(p.isCrit || this.feverTimer > 0 ? TOKENS.hex.rewardGold : wep.colorHex);
       this.bladeMesh.setColorAt(idx, this.dummyColor);
 
       this.dummyScale.set(s * 1.15, s * 1.25, s * 1.15);
@@ -1978,8 +2543,7 @@ export class BladeBuddyGame {
       this.dummyQuat.identity();
       this.dummyScale.set(1, 1, 1);
       this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
-      this.fireballMesh.setMatrixAt(idx, this.dummyMat);
-      idx++;
+      this.fireballMesh.setMatrixAt(idx++, this.dummyMat);
     }
     this.fireballMesh.count = idx;
     this.fireballMesh.instanceMatrix.needsUpdate = true;
@@ -2062,6 +2626,57 @@ export class BladeBuddyGame {
     if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
   }
 
+  private syncFxInstances(): void {
+    let swIdx = 0;
+    for (const sw of this.shockwaves) {
+      if (!sw.active) continue;
+      const prog = 1 - sw.life / sw.maxLife;
+      const r = 0.4 + prog * sw.maxRadius;
+      this.dummyPos.set(sw.x, sw.y, sw.z);
+      this.dummyQuat.identity();
+      this.dummyScale.set(r, 1, r);
+      this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
+      this.shockwaveMesh.setMatrixAt(swIdx, this.dummyMat);
+      this.dummyColor.setHex(sw.colorHex);
+      this.shockwaveMesh.setColorAt(swIdx, this.dummyColor);
+      swIdx++;
+    }
+    this.shockwaveMesh.count = swIdx;
+    this.shockwaveMesh.instanceMatrix.needsUpdate = true;
+    if (this.shockwaveMesh.instanceColor) this.shockwaveMesh.instanceColor.needsUpdate = true;
+
+    let zapIdx = 0;
+    for (const la of this.lightningArcs) {
+      if (!la.active) continue;
+      const mx = (la.x1 + la.x2) * 0.5;
+      const mz = (la.z1 + la.z2) * 0.5;
+      const dist = Math.hypot(la.x2 - la.x1, la.z2 - la.z1) || 1;
+      const yaw = Math.atan2(la.x2 - la.x1, la.z2 - la.z1);
+      this.dummyPos.set(mx, 1.25, mz);
+      this.dummyEuler.set(0, yaw, 0);
+      this.dummyQuat.setFromEuler(this.dummyEuler);
+      this.dummyScale.set(1, 1, dist);
+      this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
+      this.lightningMesh.setMatrixAt(zapIdx++, this.dummyMat);
+    }
+    this.lightningMesh.count = zapIdx;
+    this.lightningMesh.instanceMatrix.needsUpdate = true;
+
+    let metIdx = 0;
+    for (const met of this.meteors) {
+      if (!met.active) continue;
+      const prog = 1 - met.timer / met.maxTimer;
+      const s = met.radius * (0.35 + prog * 0.65);
+      this.dummyPos.set(met.x, 0.12, met.z);
+      this.dummyQuat.identity();
+      this.dummyScale.set(s, 1, s);
+      this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
+      this.meteorMesh.setMatrixAt(metIdx++, this.dummyMat);
+    }
+    this.meteorMesh.count = metIdx;
+    this.meteorMesh.instanceMatrix.needsUpdate = true;
+  }
+
   private projectOverlays(): void {
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
@@ -2096,7 +2711,7 @@ export class BladeBuddyGame {
         hpView.active = false;
         continue;
       }
-      const headY = e.kind === 'golem' ? 4.2 : 2.1;
+      const headY = e.kind === 'golem' ? 4.2 : 2.15;
       this.projVec.set(e.x, headY, e.z).project(this.camera);
       if (this.projVec.z > 1) {
         hpView.active = false;
@@ -2111,16 +2726,46 @@ export class BladeBuddyGame {
   }
 
   private getObjectiveText(): string {
+    if (this.area === 'castle') {
+      return this.dragonActive ? `Slay ${this.currentZone.dragonName}!` : 'Explore Vault & Banquet Hall!';
+    }
     if (this.questStage === 'meadow_waves') {
       return `Wave ${this.waveNumber}/${this.currentZone.wavesBeforeCastle} • Defeat ${this.waveKills}/${this.waveGoal}`;
     }
     if (this.questStage === 'gatekeeper') {
       return `Defeat ${this.currentZone.golemName}!`;
     }
-    if (this.questStage === 'enter_castle') {
-      return 'Walk into the open Castle Gate!';
+    return 'Walk north into Open Castle Gate!';
+  }
+
+  private getCompass(): { label: string; angleDeg: number } {
+    let tx = 0;
+    let tz = -33;
+    let label = 'CASTLE GATE';
+    if (this.area === 'castle') {
+      if (this.dragonActive) {
+        tx = this.dragonX;
+        tz = this.dragonZ;
+        label = 'DRAGON';
+      } else {
+        tx = 0;
+        tz = 22;
+        label = 'EXIT PORTAL';
+      }
+    } else {
+      const golem = this.enemies.find((e) => e.active && e.kind === 'golem');
+      if (golem) {
+        tx = golem.x;
+        tz = golem.z;
+        label = 'GATEKEEPER';
+      }
     }
-    return `Slay ${this.currentZone.dragonName}!`;
+    const dx = tx - this.heroX;
+    const dz = tz - this.heroZ;
+    // Rotate relative to camera yaw so arrow points correctly on screen!
+    const worldAngle = Math.atan2(dx, -dz);
+    const screenAngleDeg = ((worldAngle - this.camYaw) * 180) / Math.PI;
+    return { label, angleDeg: screenAngleDeg };
   }
 
   private emitHud(): void {
@@ -2134,12 +2779,15 @@ export class BladeBuddyGame {
 
     const golem = this.enemies.find((e) => e.active && e.kind === 'golem');
     const bossActive = this.dragonActive || Boolean(golem);
+    const compass = this.getCompass();
 
     this.onHudUpdate({
       state: this.runState,
       area: this.area,
       questStage: this.questStage,
       objectiveText: this.getObjectiveText(),
+      compassLabel: compass.label,
+      compassAngleDeg: compass.angleDeg,
       toastTitle: this.toastTimer > 0 ? this.toastTitle : '',
       toastBody: this.toastTimer > 0 ? this.toastBody : '',
       hp: Math.ceil(this.hp),
@@ -2152,6 +2800,10 @@ export class BladeBuddyGame {
       foodBag: { ...save.foodBag },
       foodBuffRemaining: this.foodBuffTimer,
       foodBuffName: this.foodBuffName,
+      comboCount: this.comboCount,
+      feverRemaining: this.feverTimer,
+      shrineBuffLabel: this.shrineId === 'fury' ? 'FURY SHRINE' : this.shrineId === 'magnet' ? 'MAGNET VORTEX' : this.shrineId === 'lightning' ? 'STORM SHRINE' : '',
+      shrineBuffRemaining: this.shrineTimer,
       kills: this.kills,
       waveNumber: this.waveNumber,
       wavesTotal: this.currentZone.wavesBeforeCastle,
@@ -2161,6 +2813,8 @@ export class BladeBuddyGame {
       dashCdMax: SIM_CONFIG.hero.dashCooldown,
       superCdRemaining: this.superCd,
       superCdMax: SIM_CONFIG.hero.superCooldown,
+      cycloneCdRemaining: this.cycloneCd,
+      cycloneCdMax: SIM_CONFIG.hero.cycloneCooldown,
       bossActive,
       bossName: this.dragonActive ? this.currentZone.dragonName : this.currentZone.golemName,
       bossHp: this.dragonActive ? Math.max(0, Math.ceil(this.dragonHp)) : golem ? Math.max(0, Math.ceil(golem.hp)) : 0,

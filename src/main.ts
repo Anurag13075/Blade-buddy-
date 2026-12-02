@@ -57,6 +57,7 @@ async function bootstrap(): Promise<void> {
     onRerollPerk: () => game.rerollPerks(),
     onDashClick: () => inputManager.queueDash(),
     onSuperClick: () => inputManager.queueSuper(),
+    onCycloneClick: () => inputManager.queueCyclone(),
     onEatFood: () => game.eatBestFood(),
     onBuyFood: (id) => game.buyAndStoreFood(id),
     onAppearanceChanged: () => game.applyEquippedLook(),

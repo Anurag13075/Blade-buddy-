@@ -1,7 +1,7 @@
 export type QualityTier = 'high' | 'balanced' | 'low';
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
 export type ZoneId = 'meadow' | 'sugar' | 'lava';
-export type EnemyTypeId = 'gloop' | 'sprout' | 'boulder' | 'splitty' | 'zippy' | 'drake' | 'golem';
+export type EnemyTypeId = 'gloop' | 'sprout' | 'boulder' | 'splitty' | 'zippy' | 'drake' | 'knight' | 'golem' | 'pinata';
 export type FoodTypeId = 'apple' | 'drumstick' | 'pie';
 
 export interface FoodDef {
@@ -125,10 +125,11 @@ export const SIM_CONFIG = {
     bladeSpeed: 26,
     pickupRadius: 4.2,
     momentumFadeSec: 1.5,
-    dashCooldown: 3.0,
+    dashCooldown: 2.6,
     dashDuration: 0.24,
-    dashSpeedMult: 2.6,
-    superCooldown: 4.8,
+    dashSpeedMult: 2.75,
+    superCooldown: 4.5,
+    cycloneCooldown: 3.4,
   },
 } as const;
 
@@ -390,6 +391,8 @@ export const PERKS: readonly PerkDef[] = [
   { id: 'thick_skin', name: 'Heart Boost', description: '+30 Max HP & heal 40 HP right now.', rarity: 'common', maxStacks: 4, icon: 'heart' },
   { id: 'quick_hands', name: 'Quick Hands', description: '+22% Throw Speed.', rarity: 'rare', maxStacks: 4, icon: 'flame' },
   { id: 'big_blades', name: 'Giant Blades', description: '+30% Blade Size & +20% Damage.', rarity: 'rare', maxStacks: 3, icon: 'shuriken' },
+  { id: 'chain_zap', name: 'Chain Lightning', description: 'Hits arc electric bolts to up to 3 nearby foes!', rarity: 'epic', maxStacks: 3, icon: 'bolt' },
+  { id: 'blast_pop', name: 'Pop Rockets', description: 'Defeated enemies explode in a damaging star burst!', rarity: 'epic', maxStacks: 2, icon: 'flame' },
   { id: 'boomerang', name: 'Boomerang', description: 'Thrown blades curve back, hitting twice!', rarity: 'legendary', maxStacks: 1, icon: 'bolt' },
 ];
 
@@ -479,6 +482,8 @@ export const ENEMY_STATS: Record<
   boulder: { name: 'Boulder', radius: 1.25, hp: 115, speed: 2.3, damage: 18, coinValue: 32, xpValue: 32, colorHex: 0x94a3b8 },
   splitty: { name: 'Splitty', radius: 1.05, hp: 58, speed: 3.2, damage: 12, coinValue: 22, xpValue: 22, colorHex: 0x38bdf8 },
   zippy: { name: 'Zippy', radius: 0.8, hp: 38, speed: 4.1, damage: 14, coinValue: 24, xpValue: 24, colorHex: 0xff4d8d },
-  drake: { name: 'Baby Wyvern', radius: 0.95, hp: 48, speed: 4.4, damage: 14, coinValue: 28, xpValue: 26, colorHex: 0xf97316 },
-  golem: { name: 'Stone Gatekeeper', radius: 2.1, hp: 320, speed: 2.2, damage: 22, coinValue: 120, xpValue: 75, colorHex: 0x64748b },
+  drake: { name: 'Baby Wyvern', radius: 0.95, hp: 48, speed: 4.6, damage: 14, coinValue: 28, xpValue: 26, colorHex: 0xf97316 },
+  knight: { name: 'Castle Knight', radius: 1.18, hp: 135, speed: 3.1, damage: 18, coinValue: 45, xpValue: 38, colorHex: 0x3b82f6 },
+  golem: { name: 'Stone Gatekeeper', radius: 2.1, hp: 360, speed: 2.3, damage: 22, coinValue: 160, xpValue: 90, colorHex: 0x64748b },
+  pinata: { name: 'Loot Pinata', radius: 1.15, hp: 95, speed: 5.2, damage: 0, coinValue: 220, xpValue: 65, colorHex: 0xffd23f },
 };

@@ -6,6 +6,7 @@ export interface MoveInput {
   orbitYawDelta: number;
   dashPressed: boolean;
   superPressed: boolean;
+  cyclonePressed: boolean;
   pointerSteerActive: boolean;
   pointerNdcX: number;
   pointerNdcY: number;
@@ -23,6 +24,7 @@ export class InputManager {
   private orbitYawDelta = 0;
   private dashQueued = false;
   private superQueued = false;
+  private cycloneQueued = false;
   private isMobile = false;
 
   private cleanupFns: Array<() => void> = [];
@@ -74,6 +76,8 @@ export class InputManager {
         this.dashQueued = true;
       } else if (e.code === 'KeyE') {
         this.superQueued = true;
+      } else if (e.code === 'KeyQ') {
+        this.cycloneQueued = true;
       } else if (e.code === 'KeyP') {
         callbacks.onOpenPerks();
       } else if (e.code === 'KeyB') {
@@ -92,7 +96,8 @@ export class InputManager {
         callbacks.onPickPerk(2);
       } else if (e.code === 'KeyR') {
         callbacks.onRerollPerk();
-      } else if (e.code === 'KeyQ') {
+      } else if (e.code === 'Tab') {
+        e.preventDefault();
         callbacks.onPauseToggle();
       }
     };
@@ -170,6 +175,10 @@ export class InputManager {
     this.superQueued = true;
   }
 
+  public queueCyclone(): void {
+    this.cycloneQueued = true;
+  }
+
   public setJoystick(x: number, z: number): void {
     this.joyX = x;
     this.joyZ = z;
@@ -206,6 +215,8 @@ export class InputManager {
     this.dashQueued = false;
     const superPressed = this.superQueued;
     this.superQueued = false;
+    const cyclonePressed = this.cycloneQueued;
+    this.cycloneQueued = false;
 
     return {
       x,
@@ -213,6 +224,7 @@ export class InputManager {
       orbitYawDelta: yaw,
       dashPressed,
       superPressed,
+      cyclonePressed,
       pointerSteerActive: x === 0 && z === 0 && this.lmbDown,
       pointerNdcX: this.pointerNdcX,
       pointerNdcY: this.pointerNdcY,

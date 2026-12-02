@@ -310,6 +310,55 @@
   font-size: 16px;
 }
 
+.bb-compass-pill {
+  padding: 5px 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-color: #3FE6FF;
+  font-family: 'LilitaTitle', sans-serif;
+  font-size: 14px;
+  color: #3FE6FF;
+}
+
+.bb-compass-arrow {
+  display: inline-grid;
+  place-items: center;
+  transition: transform 0.08s linear;
+}
+
+.bb-combo-pill {
+  padding: 5px 12px;
+  border-color: #FF9F1C;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'LilitaTitle', sans-serif;
+  font-size: 16px;
+  color: #FFD23F;
+}
+
+.bb-combo-pill.fever {
+  background: linear-gradient(90deg, #9333EA, #EA580C);
+  border-color: #FFD23F;
+  color: #FFFFFF;
+}
+
+.bb-shrine-pill {
+  padding: 5px 12px;
+  border-color: #3FE6FF;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'LilitaTitle', sans-serif;
+  font-size: 14px;
+  color: #3FE6FF;
+}
+
+.bb-ability-circle.cyclone {
+  background: linear-gradient(180deg, #FF9F1C 0%, #EA580C 100%);
+}
+
 /* Right Column: Perks [P], Wardrobe [B], Forge [F] */
 .bb-right-dock {
   grid-column: 3;

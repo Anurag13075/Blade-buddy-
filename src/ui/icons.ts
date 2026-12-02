@@ -52,4 +52,10 @@ export const ICONS = {
   soundOn: `<svg viewBox="0 0 28 28" width="20" height="20" fill="none"><path d="M5 10h5l6-5v18l-6-5H5v-8Z" fill="#3FE6FF" stroke="#0B0F26" stroke-width="2.4" stroke-linejoin="round"/><path d="M19.5 9.5a6 6 0 0 1 0 9M22 7a9.5 9.5 0 0 1 0 14" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round"/></svg>`,
 
   soundOff: `<svg viewBox="0 0 28 28" width="20" height="20" fill="none"><path d="M5 10h5l6-5v18l-6-5H5v-8Z" fill="#94A3B8" stroke="#0B0F26" stroke-width="2.4" stroke-linejoin="round"/><path d="M19 10l5 8M24 10l-5 8" stroke="#FF4D8D" stroke-width="2.8" stroke-linecap="round"/></svg>`,
+
+  cyclone: `<svg viewBox="0 0 28 28" width="28" height="28" fill="none"><path d="M14 4a10 10 0 0 1 9 5.5M24 14a10 10 0 0 1-5.5 9M14 24a10 10 0 0 1-9-5.5M4 14a10 10 0 0 1 5.5-9" stroke="#FFD23F" stroke-width="3.2" stroke-linecap="round"/><circle cx="14" cy="14" r="4" fill="#FFFFFF" stroke="#0B0F26" stroke-width="2.2"/></svg>`,
+
+  pause: `<svg viewBox="0 0 28 28" width="20" height="20" fill="none"><rect x="6" y="5" width="5.5" height="18" rx="2" fill="#FFFFFF" stroke="#0B0F26" stroke-width="2.2"/><rect x="16.5" y="5" width="5.5" height="18" rx="2" fill="#FFFFFF" stroke="#0B0F26" stroke-width="2.2"/></svg>`,
+
+  compass: `<svg viewBox="0 0 28 28" width="22" height="22" fill="none"><polygon points="14,3 22,22 14,18 6,22" fill="#3FE6FF" stroke="#0B0F26" stroke-width="2.4" stroke-linejoin="round"/></svg>`,
 } as const;
