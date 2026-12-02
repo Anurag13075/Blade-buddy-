@@ -6,6 +6,7 @@ export class AudioSystem {
 
   private userMuted = false;
   private platformMuted = false;
+  private focusPaused = false;
   private sfxVolume = 0.75;
   private musicVolume = 0.55;
   private musicTimer: number | null = null;
@@ -63,6 +64,11 @@ export class AudioSystem {
     this.applyGain();
   }
 
+  public setFocusPaused(paused: boolean): void {
+    this.focusPaused = paused;
+    this.applyGain();
+  }
+
   public setSfxVolume(vol: number): void {
     this.sfxVolume = Math.max(0, Math.min(1, vol));
     this.applyGain();
@@ -74,7 +80,7 @@ export class AudioSystem {
   }
 
   public isEffectivelyMuted(): boolean {
-    return this.userMuted || this.platformMuted;
+    return this.userMuted || this.platformMuted || this.focusPaused;
   }
 
   public isPlatformMuted(): boolean {

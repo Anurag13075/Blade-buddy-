@@ -35,9 +35,24 @@ async function bootstrap(): Promise<void> {
   );
 
   let hud: HudOverlay | null = null;
-  const game = new BladeBuddyGame(root, (snap) => {
-    hud?.update(snap);
-  });
+  let game: BladeBuddyGame;
+  try {
+    game = new BladeBuddyGame(root, (snap) => {
+      hud?.update(snap);
+    });
+  } catch (err) {
+    console.error('[BLADE BUDDY] WebGL init failed:', err);
+    crazyGames.loadingStop();
+    const loader = document.getElementById('boot-loader');
+    if (loader) loader.remove();
+    const fallback = document.createElement('div');
+    fallback.style.cssText =
+      'position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#141B3A;color:#fff;padding:24px;text-align:center;font-family:sans-serif;';
+    fallback.innerHTML =
+      '<h2 style="color:#FFD23F;">WebGL Graphics Required</h2><p>Please enable hardware acceleration in your browser or reload the page to play BLADE BUDDY.</p>';
+    root.appendChild(fallback);
+    return;
+  }
 
   crazyGames.onPlatformMuteChange((muted) => {
     audioSystem.setPlatformMuted(muted);

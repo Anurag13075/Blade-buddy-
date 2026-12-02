@@ -281,14 +281,14 @@ export class WorldBuilder {
     this.addFountain(this.exteriorGroup, 'exterior', 0, 50.5);
 
     // 4 Town Stalls with NPC Shopkeepers!
-    this.buildStallWithNpc(-10.2, 40.5, TOKENS.hex.primaryOrange, 'FORGE [F]', '#FFD23F', 0xff9f1c);
-    this.buildStallWithNpc(10.2, 40.5, TOKENS.hex.blue, 'WARDROBE [B]', '#3FE6FF', 0x3fe6ff);
-    this.buildStallWithNpc(-10.2, 47.2, TOKENS.hex.dangerPink, 'BAKERY [H]', '#FFFFFF', 0xffffff);
-    this.buildStallWithNpc(10.2, 47.2, TOKENS.hex.epicPurple, 'LUCKY WHEEL [L]', '#FFD23F', 0xffd23f);
+    this.buildStallWithNpc(-10.2, 40.5, TOKENS.hex.primaryOrange, 'FORGE', '#FFD23F', 0xff9f1c);
+    this.buildStallWithNpc(10.2, 40.5, TOKENS.hex.blue, 'WARDROBE', '#3FE6FF', 0x3fe6ff);
+    this.buildStallWithNpc(-10.2, 47.2, TOKENS.hex.dangerPink, 'BAKERY', '#FFFFFF', 0xffffff);
+    this.buildStallWithNpc(10.2, 47.2, TOKENS.hex.epicPurple, 'WHEEL', '#FFD23F', 0xffd23f);
 
-    // Endless SKY SPIRE PORTAL right North of Plaza at (0, +28)!
-    this.plazaSpirePortal = this.createSpirePortalMesh('SKY SPIRE TOWER');
-    this.plazaSpirePortal.position.set(0, 0.1, 28);
+    // Endless SKY SPIRE PORTAL off to the Plaza West side (-14, +30) so North road stays wide open!
+    this.plazaSpirePortal = this.createSpirePortalMesh('SKY SPIRE');
+    this.plazaSpirePortal.position.set(-14, 0.1, 30);
     this.exteriorGroup.add(this.plazaSpirePortal);
 
     // Main North-South Cobblestone Highway (z = +24 to -68) + East/West Cross Roads!
@@ -447,10 +447,10 @@ export class WorldBuilder {
     beamMesh.visible = false;
 
     const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(3.8, 0.8, 0.16),
+      new THREE.BoxGeometry(2.4, 0.52, 0.14),
       new THREE.MeshBasicMaterial({ map: createSignTexture(def.name.toUpperCase(), '#141B3A', '#FFD23F') })
     );
-    sign.position.set(0, 6.8, 0);
+    sign.position.set(0, 6.5, 0);
 
     g.add(ring, pole, flagMesh, beamMesh, sign);
     g.position.set(def.x, 0, def.z);
@@ -496,10 +496,10 @@ export class WorldBuilder {
     );
     roof.position.y = 3.0;
     const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(3.2, 0.78, 0.16),
+      new THREE.BoxGeometry(2.0, 0.46, 0.14),
       new THREE.MeshBasicMaterial({ map: createSignTexture(title, '#141B3A', accent) })
     );
-    sign.position.set(0, 3.65, 0.2);
+    sign.position.set(0, 3.5, 0.2);
 
     const npc = new THREE.Group();
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.9, 0.6), new THREE.MeshLambertMaterial({ color: roofColor }));
@@ -592,10 +592,10 @@ export class WorldBuilder {
       new THREE.MeshBasicMaterial({ color: TOKENS.hex.rewardGold })
     );
     const portalSign = new THREE.Mesh(
-      new THREE.BoxGeometry(5.0, 1.1, 0.2),
-      new THREE.MeshBasicMaterial({ map: createSignTexture('ENTER CASTLE', '#141B3A', '#3FE6FF') })
+      new THREE.BoxGeometry(3.0, 0.64, 0.16),
+      new THREE.MeshBasicMaterial({ map: createSignTexture('CASTLE', '#141B3A', '#3FE6FF') })
     );
-    portalSign.position.set(0, 4.2, 0.5);
+    portalSign.position.set(0, 4.1, 0.5);
     this.gatePortal.add(portalDisc, portalRing, portalSign);
     this.gatePortal.position.set(0, 3.0, 2.0);
     castle.add(this.gatePortal);
@@ -773,10 +773,10 @@ export class WorldBuilder {
 
     // Banquet Hall (Left Wing)
     const banquetSign = new THREE.Mesh(
-      new THREE.BoxGeometry(4.6, 1.0, 0.2),
-      new THREE.MeshBasicMaterial({ map: createSignTexture('BANQUET WING', '#141B3A', '#FF9F1C') })
+      new THREE.BoxGeometry(2.6, 0.56, 0.14),
+      new THREE.MeshBasicMaterial({ map: createSignTexture('BANQUET', '#141B3A', '#FF9F1C') })
     );
-    banquetSign.position.set(-23, 5.2, 12);
+    banquetSign.position.set(-23, 4.8, 12);
     const table = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.1, 14), woodMat);
     table.position.set(-23, 0.55, 0);
     this.castleGroup.add(banquetSign, table);
@@ -792,10 +792,10 @@ export class WorldBuilder {
 
     // Treasure Vault (Right Wing)
     const vaultSign = new THREE.Mesh(
-      new THREE.BoxGeometry(4.6, 1.0, 0.2),
-      new THREE.MeshBasicMaterial({ map: createSignTexture('TREASURE VAULT', '#141B3A', '#FFD23F') })
+      new THREE.BoxGeometry(2.6, 0.56, 0.14),
+      new THREE.MeshBasicMaterial({ map: createSignTexture('VAULT', '#141B3A', '#FFD23F') })
     );
-    vaultSign.position.set(23, 5.2, 12);
+    vaultSign.position.set(23, 4.8, 12);
     this.castleGroup.add(vaultSign);
     for (let i = 0; i < 4; i++) {
       const goldPile = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.2 + (i % 2) * 0.7, 1.8), goldMat);
@@ -841,10 +841,10 @@ export class WorldBuilder {
       new THREE.MeshBasicMaterial({ color: TOKENS.hex.actionGreen, transparent: true, opacity: 0.85 })
     );
     const exitSign = new THREE.Mesh(
-      new THREE.BoxGeometry(4.0, 0.95, 0.2),
-      new THREE.MeshBasicMaterial({ map: createSignTexture('EXIT TO KINGDOM', '#141B3A', '#3DDC5A') })
+      new THREE.BoxGeometry(2.4, 0.54, 0.14),
+      new THREE.MeshBasicMaterial({ map: createSignTexture('EXIT', '#141B3A', '#3DDC5A') })
     );
-    exitSign.position.set(0, 2.5, 0);
+    exitSign.position.set(0, 2.3, 0);
     this.exitPortal.add(exitDisc, exitSign);
     this.exitPortal.position.set(0, 0.1, 22);
     this.castleGroup.add(this.exitPortal);
@@ -893,10 +893,10 @@ export class WorldBuilder {
       new THREE.MeshBasicMaterial({ color: TOKENS.hex.actionGreen, transparent: true, opacity: 0.85 })
     );
     const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(4.2, 0.95, 0.2),
-      new THREE.MeshBasicMaterial({ map: createSignTexture('CASH OUT / EXIT', '#141B3A', '#3DDC5A') })
+      new THREE.BoxGeometry(2.5, 0.54, 0.14),
+      new THREE.MeshBasicMaterial({ map: createSignTexture('CASH OUT', '#141B3A', '#3DDC5A') })
     );
-    sign.position.set(0, 2.5, 0);
+    sign.position.set(0, 2.3, 0);
     spireExit.add(disc, sign);
     spireExit.position.set(0, 0.1, 22);
     this.spireGroup.add(spireExit);
@@ -916,10 +916,10 @@ export class WorldBuilder {
     disc.rotation.x = Math.PI / 2;
     disc.position.y = 2.4;
     const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(4.4, 0.95, 0.2),
+      new THREE.BoxGeometry(2.6, 0.56, 0.14),
       new THREE.MeshBasicMaterial({ map: createSignTexture(label, '#141B3A', '#FFD23F') })
     );
-    sign.position.set(0, 5.2, 0);
+    sign.position.set(0, 5.05, 0);
     g.add(ring, disc, sign);
     return g;
   }
@@ -978,10 +978,10 @@ export class WorldBuilder {
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.06;
     const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(3.2, 0.72, 0.14),
+      new THREE.BoxGeometry(2.0, 0.44, 0.12),
       new THREE.MeshBasicMaterial({ map: createSignTexture(label, '#141B3A', '#FFFFFF') })
     );
-    sign.position.set(0, 3.4, 0);
+    sign.position.set(0, 3.2, 0);
     g.add(base, crystal, ring, sign);
     g.position.set(x, 0, z);
     parent.add(g);
@@ -1007,10 +1007,10 @@ export class WorldBuilder {
     const orb = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
     orb.position.y = 1.65;
     const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(3.0, 0.7, 0.14),
-      new THREE.MeshBasicMaterial({ map: createSignTexture('HEAL FOUNTAIN', '#141B3A', '#3DDC5A') })
+      new THREE.BoxGeometry(1.5, 0.4, 0.12),
+      new THREE.MeshBasicMaterial({ map: createSignTexture('HEAL', '#141B3A', '#3DDC5A') })
     );
-    sign.position.set(0, 2.8, 0);
+    sign.position.set(0, 2.4, 0);
     g.add(basin, water, orb, sign);
     g.position.set(x, 0, z);
     parent.add(g);

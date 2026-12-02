@@ -317,6 +317,7 @@ export class BladeBuddyGame {
   private world = new WorldBuilder();
   private hero: HeroRig;
   private heroAuraRing!: THREE.Mesh;
+  private guideArrowMesh!: THREE.Mesh;
   private dragonRig = new DragonBossRig();
   private golemRigs = [new GolemTitanRig(1.2), new GolemTitanRig(1.0)];
 
@@ -521,6 +522,16 @@ export class BladeBuddyGame {
     this.heroAuraRing.position.y = 0.08;
     this.heroAuraRing.visible = false;
     this.hero.root.add(this.heroAuraRing);
+
+    const arrowGeo = new THREE.ConeGeometry(0.4, 0.88, 3);
+    arrowGeo.rotateX(Math.PI / 2);
+    this.guideArrowMesh = new THREE.Mesh(
+      arrowGeo,
+      new THREE.MeshBasicMaterial({ color: TOKENS.hex.cyan, transparent: true, opacity: 0.9 })
+    );
+    this.guideArrowMesh.scale.set(1, 0.28, 1);
+    this.guideArrowMesh.position.set(0, 0.2, 0);
+    this.scene.add(this.guideArrowMesh);
 
     this.dragonRig.root.visible = false;
     this.scene.add(this.dragonRig.root);
@@ -888,7 +899,7 @@ export class BladeBuddyGame {
 
     this.xp = 0;
     this.level = 1;
-    this.xpToNext = 120;
+    this.xpToNext = 52;
     this.kills = 0;
     this.waveNumber = 1;
     this.waveKills = 0;
@@ -945,15 +956,22 @@ export class BladeBuddyGame {
 
     this.applyEquippedLook();
 
+    // Welcoming first-5-second slimes right ahead on the Plaza North road!
+    this.spawnEnemy('gloop', -3.2, 32);
+    this.spawnEnemy('gloop', 3.2, 32);
+    this.spawnEnemy('gloop', -1.8, 27);
+    this.spawnEnemy('gloop', 1.8, 27);
+
     // Populate Big Open World: Highway, Crystal Woods, River Canyon & Wild Poster Golems!
-    for (let i = 0; i < 10; i++) {
-      this.spawnEnemy(i % 4 === 0 ? 'drake' : i % 3 === 0 ? 'knight' : 'gloop', (i - 4.5) * 6, 8 - (i % 3) * 10);
+    for (let i = 0; i < 8; i++) {
+      this.spawnEnemy(i % 4 === 0 ? 'drake' : i % 3 === 0 ? 'knight' : 'gloop', (i - 3.5) * 6, 10 - (i % 3) * 10);
     }
     this.spawnEnemy('golem', -42, 4);
     this.spawnEnemy('golem', 44, -22);
 
-    this.showToast(`${this.currentZone.name.toUpperCase()}`, 'Explore Outposts, River Canyon, Crystal Woods, Castle & Endless Sky Spire!');
+    this.showToast('SLICE & ADVANCE!', 'Follow the Arrow • Defeat Slimes & Storm the Castle!');
     this.runState = 'playing';
+    audioSystem.setFocusPaused(false);
     crazyGames.gameplayStart();
     this.syncCameraImmediate();
     this.emitHud();
@@ -1150,10 +1168,12 @@ export class BladeBuddyGame {
     const nextPause = force !== undefined ? force : this.runState === 'playing';
     if (nextPause && this.runState === 'playing') {
       this.runState = 'paused';
+      audioSystem.setFocusPaused(true);
       crazyGames.gameplayStop();
       this.emitHud();
     } else if (!nextPause && this.runState === 'paused') {
       this.runState = 'playing';
+      audioSystem.setFocusPaused(false);
       crazyGames.gameplayStart();
       this.emitHud();
     }
@@ -1491,7 +1511,7 @@ export class BladeBuddyGame {
         this.enterCastleInterior();
         return;
       }
-      if (Math.hypot(this.heroX, this.heroZ - 28) < 2.5) {
+      if (Math.hypot(this.heroX + 14, this.heroZ - 30) < 2.5) {
         this.enterSpireFloor(1);
         return;
       }
@@ -2711,7 +2731,7 @@ export class BladeBuddyGame {
     if (this.xp >= this.xpToNext) {
       this.xp -= this.xpToNext;
       this.level += 1;
-      this.xpToNext = 120 + (this.level - 1) * 95;
+      this.xpToNext = 100 + (this.level - 1) * 85;
       this.hp = Math.min(this.maxHp, this.hp + 25);
       this.happyTimer = 1.0;
       audioSystem.playLevelUp();
@@ -2787,6 +2807,72 @@ export class BladeBuddyGame {
       );
     } else {
       this.heroAuraRing.visible = false;
+    }
+
+    // Visual Ground Guide Arrow: points at nearby enemy during combat, or next Gate / Boss / Exit!
+    let guideX = 0;
+    let guideZ = -69;
+    let guideColor: number = TOKENS.hex.cyan;
+    const findClosest = (maxDistSq: number): EnemySlot | null => {
+      let best: EnemySlot | null = null;
+      let bestSq = maxDistSq;
+      for (const e of this.enemies) {
+        if (!e.active) continue;
+        const dSq = (e.x - this.heroX) ** 2 + (e.z - this.heroZ) ** 2;
+        if (dSq < bestSq) {
+          bestSq = dSq;
+          best = e;
+        }
+      }
+      return best;
+    };
+    if (this.area === 'spire') {
+      if (this.dragonActive) {
+        guideX = this.dragonX;
+        guideZ = this.dragonZ;
+        guideColor = TOKENS.hex.dangerPink;
+      } else {
+        const nearest = findClosest(40 * 40);
+        if (nearest) {
+          guideX = nearest.x;
+          guideZ = nearest.z;
+          guideColor = TOKENS.hex.primaryOrange;
+        } else {
+          guideX = 0;
+          guideZ = 22;
+          guideColor = TOKENS.hex.actionGreen;
+        }
+      }
+    } else if (this.area === 'castle') {
+      if (this.dragonActive) {
+        guideX = this.dragonX;
+        guideZ = this.dragonZ;
+        guideColor = TOKENS.hex.dangerPink;
+      } else {
+        guideX = 16;
+        guideZ = -22;
+        guideColor = TOKENS.hex.epicPurple;
+      }
+    } else if (this.questStage === 'meadow_waves' || this.questStage === 'gatekeeper') {
+      const nearest = findClosest(26 * 26);
+      if (nearest) {
+        guideX = nearest.x;
+        guideZ = nearest.z;
+        guideColor = TOKENS.hex.rewardGold;
+      }
+    }
+    const gdx = guideX - ix;
+    const gdz = guideZ - iz;
+    const gDist = Math.hypot(gdx, gdz);
+    if (gDist > 2.2 && this.runState === 'playing') {
+      const ang = Math.atan2(gdx, gdz);
+      const r = 2.45 + Math.sin(this.elapsedSec * 5.2) * 0.14;
+      this.guideArrowMesh.visible = true;
+      this.guideArrowMesh.position.set(ix + Math.sin(ang) * r, 0.22, iz + Math.cos(ang) * r);
+      this.guideArrowMesh.rotation.y = ang;
+      (this.guideArrowMesh.material as THREE.MeshBasicMaterial).color.setHex(guideColor);
+    } else {
+      this.guideArrowMesh.visible = false;
     }
 
     const d = this.camDistance;
@@ -3239,7 +3325,7 @@ export class BladeBuddyGame {
     const minimapDots: MinimapDot[] = [];
     if (this.area === 'exterior') {
       minimapDots.push({ x: 0, z: -69, color: '#3FE6FF', size: 6 });
-      minimapDots.push({ x: 0, z: 28, color: '#8B5CF6', size: 6 });
+      minimapDots.push({ x: -14, z: 30, color: '#8B5CF6', size: 6 });
       for (const op of this.world.outposts) {
         minimapDots.push({ x: op.x, z: op.z, color: op.captured ? '#3DDC5A' : '#FFD23F', size: 5 });
       }

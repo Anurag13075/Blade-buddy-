@@ -176,7 +176,7 @@ export class HudOverlay {
           <span class="bb-obj-badge">!</span>
           <div style="display:flex;flex-direction:column;align-items:flex-start;line-height:1.15;">
             <span data-el="obj-text">Wave 1/2 • 0/8</span>
-            <span style="font-size:11px;color:#FFD23F;" data-el="bounty-text">Defeat 12 Monsters 0/12</span>
+            <span class="bb-bounty-line" style="font-size:11px;color:#FFD23F;" data-el="bounty-text">Defeat 12 Monsters 0/12</span>
           </div>
         </button>
 
@@ -302,8 +302,8 @@ export class HudOverlay {
           ${ICONS.star}
           <span data-el="interact-label">OPEN FORGE</span>
         </button>
-        <div class="bb-pill" data-el="hint-pill" style="padding:6px 14px;font-size:13px;color:#FFD23F;">
-          ${inputManager.isMobileLayout() ? 'Drag Left to Move • Tap Skills on Right!' : 'WASD Move • SPACE Dash • Q Spin • E Super • H Eat Food'}
+        <div class="bb-pill" data-el="hint-pill" style="padding:5px 12px;font-size:12px;color:#FFD23F;">
+          ${inputManager.isMobileLayout() ? 'Drag Left • Tap Skills Right' : 'WASD Move • SPACE Dash • Q Spin • E Super • H Eat Food'}
         </div>
       </div>
 
@@ -312,17 +312,17 @@ export class HudOverlay {
         <button type="button" class="bb-ability-circle cyclone ready" data-el="cyclone-btn" title="Blade Cyclone Spin (Q)">
           <div class="bb-cd-sweep" data-el="cyclone-sweep"></div>
           <div class="bb-ability-icon">${ICONS.cyclone}</div>
-          <span class="bb-ability-timer" data-el="cyclone-timer">Q</span>
+          <span class="bb-ability-timer" data-el="cyclone-timer">${inputManager.isMobileLayout() ? '' : 'Q'}</span>
         </button>
         <button type="button" class="bb-ability-circle super ready" data-el="super-btn" title="Super Throw (E)">
           <div class="bb-cd-sweep" data-el="super-sweep"></div>
           <div class="bb-ability-icon">${ICONS.shuriken}</div>
-          <span class="bb-ability-timer" data-el="super-timer">E</span>
+          <span class="bb-ability-timer" data-el="super-timer">${inputManager.isMobileLayout() ? '' : 'E'}</span>
         </button>
         <button type="button" class="bb-ability-circle ready" data-el="dash-btn" title="Dash (Space)">
           <div class="bb-cd-sweep" data-el="dash-sweep"></div>
           <div class="bb-ability-icon">${ICONS.dash}</div>
-          <span class="bb-ability-timer" data-el="dash-timer">SPACE</span>
+          <span class="bb-ability-timer" data-el="dash-timer">${inputManager.isMobileLayout() ? '' : 'SPACE'}</span>
         </button>
       </div>
     `;
@@ -393,7 +393,7 @@ export class HudOverlay {
     this.dashTimerEl = q('dash-timer');
 
     const hintPill = q<HTMLDivElement>('hint-pill');
-    window.setTimeout(() => hintPill.classList.add('bb-hidden'), 5500);
+    window.setTimeout(() => hintPill.classList.add('bb-hidden'), inputManager.isMobileLayout() ? 2600 : 5000);
 
     this.overlayEl.querySelectorAll<HTMLElement>('[data-open]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -483,6 +483,7 @@ export class HudOverlay {
 
     base.addEventListener('pointerdown', (e) => {
       audioSystem.unlock();
+      this.overlayEl.querySelector('[data-el="hint-pill"]')?.classList.add('bb-hidden');
       activeId = e.pointerId;
       base.setPointerCapture(e.pointerId);
       updateStick(e.clientX, e.clientY);
@@ -510,17 +511,20 @@ export class HudOverlay {
     this.xpFillEl.style.width = `${xpPct.toFixed(1)}%`;
     this.xpNumEl.textContent = `${Math.floor(snap.xp)} / ${snap.xpToNext}`;
 
-    this.objTextEl.textContent = snap.objectiveText;
+    const isNarrow = window.innerWidth <= 640;
+    this.objTextEl.textContent = isNarrow
+      ? snap.objectiveText.replace('Wave ', 'W').replace(' • Defeat ', ' • ').replace('Defeat ', '')
+      : snap.objectiveText;
     this.bountyTextEl.textContent = `${snap.bountyTitle} (${snap.bountyProgress}/${snap.bountyGoal}) • ${snap.bountyRewardText}`;
     this.dailyDotEl.classList.toggle('bb-hidden', !saveSystem.canClaimDaily());
     this.luckyDotEl.classList.toggle('bb-hidden', snap.spinTickets <= 0);
     this.nearStationNow = snap.nearStation;
     if (snap.nearStation !== 'none' && snap.state === 'playing') {
       const names: Record<Exclude<StationId, 'none'>, string> = {
-        forge: 'OPEN FORGE',
-        wardrobe: 'OPEN WARDROBE',
-        bakery: 'OPEN BAKERY',
-        lucky: 'SPIN LUCKY WHEEL!',
+        forge: isNarrow ? 'FORGE' : 'OPEN FORGE',
+        wardrobe: isNarrow ? 'WARDROBE' : 'OPEN WARDROBE',
+        bakery: isNarrow ? 'BAKERY' : 'OPEN BAKERY',
+        lucky: isNarrow ? 'WHEEL' : 'SPIN LUCKY WHEEL!',
       };
       this.interactBtnEl.classList.remove('bb-hidden');
       this.interactLabelEl.textContent = names[snap.nearStation];
@@ -531,7 +535,13 @@ export class HudOverlay {
     this.screenFxEl.classList.toggle('low-hp', snap.hp > 0 && snap.hp / Math.max(1, snap.maxHp) < 0.32);
     this.screenFxEl.classList.toggle('fever', snap.feverRemaining > 0);
     this.zoneLabelEl.textContent =
-      snap.area === 'spire' ? `Spire F${snap.spireFloor}` : snap.area === 'castle' ? 'Castle' : snap.zone.worldCode;
+      snap.area === 'spire'
+        ? `Spire F${snap.spireFloor}`
+        : snap.area === 'castle'
+        ? 'Castle'
+        : isNarrow
+        ? snap.zone.worldCode.replace('World ', '')
+        : snap.zone.worldCode;
 
     this.compassArrowEl.style.transform = `rotate(${snap.compassAngleDeg.toFixed(1)}deg)`;
     this.compassLabelEl.textContent = snap.compassLabel;
@@ -665,7 +675,7 @@ export class HudOverlay {
     if (rem <= 0.05) {
       btn.classList.add('ready');
       sweep.style.background = 'none';
-      label.textContent = hotkey;
+      label.textContent = inputManager.isMobileLayout() ? '' : hotkey;
     } else {
       btn.classList.remove('ready');
       const deg = Math.round((rem / Math.max(0.1, max)) * 360);

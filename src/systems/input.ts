@@ -53,10 +53,8 @@ export class InputManager {
     this.detach();
     const coarse =
       typeof window !== 'undefined' &&
-      (window.matchMedia?.('(pointer: coarse)').matches ||
-        'ontouchstart' in window ||
-        navigator.maxTouchPoints > 0);
-    this.isMobile = crazyGames.getDeviceType() !== 'desktop' || Boolean(coarse);
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    this.isMobile = crazyGames.getDeviceType() !== 'desktop' || coarse;
 
     const updateNdc = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
@@ -179,12 +177,19 @@ export class InputManager {
     const onWheel = (e: WheelEvent) => e.preventDefault();
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
+    const onBlur = () => {
+      this.keysDown.clear();
+      this.rmbDown = false;
+      this.lmbDown = false;
+      this.touchJoyId = null;
+      this.touchJoyX = 0;
+      this.touchJoyZ = 0;
+      callbacks.onAutoBlurPause();
+    };
+
     const onVisibility = () => {
       if (document.hidden) {
-        this.keysDown.clear();
-        this.rmbDown = false;
-        this.lmbDown = false;
-        callbacks.onAutoBlurPause();
+        onBlur();
       }
     };
 
@@ -197,6 +202,7 @@ export class InputManager {
     window.addEventListener('touchend', onTouchEnd, { passive: true });
     window.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVisibility);
 
     this.cleanupFns = [
@@ -209,6 +215,7 @@ export class InputManager {
       () => window.removeEventListener('touchend', onTouchEnd),
       () => window.removeEventListener('wheel', onWheel),
       () => window.removeEventListener('contextmenu', onContextMenu),
+      () => window.removeEventListener('blur', onBlur),
       () => document.removeEventListener('visibilitychange', onVisibility),
     ];
   }
