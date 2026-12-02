@@ -714,7 +714,7 @@ export class BladeBuddyGame {
   public showToast(title: string, body: string): void {
     this.toastTitle = title;
     this.toastBody = body;
-    this.toastTimer = 3.5;
+    this.toastTimer = 1.9;
   }
 
   public eatBestFood(): boolean {

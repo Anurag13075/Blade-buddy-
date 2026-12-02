@@ -135,9 +135,9 @@ export const SIM_CONFIG = {
 
   camera: {
     fov: 48,
-    distance: 12.6,
-    height: 6.7,
-    lookAheadZ: -4.5,
+    distance: 13.4,
+    height: 7.8,
+    lookAheadZ: -4.2,
     followSmooth: 10,
   },
 

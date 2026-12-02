@@ -86,7 +86,6 @@ export class HudOverlay {
   private bossNumEl!: HTMLSpanElement;
 
   private zoneLabelEl!: HTMLSpanElement;
-  private goalTextEl!: HTMLSpanElement;
   private compassArrowEl!: HTMLSpanElement;
   private compassLabelEl!: HTMLSpanElement;
   private minimapEl!: HTMLDivElement;
@@ -173,27 +172,27 @@ export class HudOverlay {
           </div>
         </div>
 
-        <button type="button" class="bb-pill bb-obj-pill" data-open="zones" style="color:#fff;flex-direction:column;align-items:flex-start;gap:3px;">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <span class="bb-obj-badge">!</span>
-            <span style="font-size:13px;" data-el="obj-text">Wave 1/2 • Defeat 0/8</span>
+        <button type="button" class="bb-pill bb-obj-pill" data-open="zones" style="color:#fff;">
+          <span class="bb-obj-badge">!</span>
+          <div style="display:flex;flex-direction:column;align-items:flex-start;line-height:1.15;">
+            <span data-el="obj-text">Wave 1/2 • 0/8</span>
+            <span style="font-size:11px;color:#FFD23F;" data-el="bounty-text">Defeat 12 Monsters 0/12</span>
           </div>
-          <span style="font-size:12px;color:#FFD23F;" data-el="bounty-text">Bounty: Defeat 12 Monsters (0/12)</span>
         </button>
 
-        <div class="bb-pill bb-buff-pill bb-hidden" data-el="buff-pill">
-          ${ICONS.hourglass}
-          <span class="bb-title-font" style="color:#FFD23F;" data-el="buff-text">0:10 ROAST FEAST</span>
-        </div>
-
-        <div class="bb-pill bb-combo-pill bb-hidden" data-el="combo-pill">
-          ${ICONS.flame}
-          <span data-el="combo-text">COMBO x1</span>
-        </div>
-
-        <div class="bb-pill bb-shrine-pill bb-hidden" data-el="shrine-pill">
-          ${ICONS.bolt}
-          <span data-el="shrine-text">FURY SHRINE 0:12</span>
+        <div class="bb-status-chips">
+          <div class="bb-pill bb-buff-pill bb-hidden" data-el="buff-pill">
+            ${ICONS.hourglass}
+            <span class="bb-title-font" style="color:#FFD23F;" data-el="buff-text">0:10 FEAST</span>
+          </div>
+          <div class="bb-pill bb-combo-pill bb-hidden" data-el="combo-pill">
+            ${ICONS.flame}
+            <span data-el="combo-text">x1</span>
+          </div>
+          <div class="bb-pill bb-shrine-pill bb-hidden" data-el="shrine-pill">
+            ${ICONS.bolt}
+            <span data-el="shrine-text">FURY 0:12</span>
+          </div>
         </div>
       </div>
 
@@ -237,7 +236,7 @@ export class HudOverlay {
         </div>
       </div>
 
-      <!-- Top-Right: Zone Pill, Pause, Settings Cog, Reach Castle Goal & Compass -->
+      <!-- Top-Right: Zone, Pause, Settings, Compass & Live Minimap -->
       <div class="bb-top-right bb-interactive">
         <div class="bb-top-right-row">
           <button type="button" class="bb-pill bb-zone-btn" data-open="zones">
@@ -247,15 +246,13 @@ export class HudOverlay {
           <button type="button" class="bb-sq-btn" data-el="pause-btn" title="Pause">${ICONS.pause}</button>
           <button type="button" class="bb-sq-btn" data-open="settings" title="Settings">${ICONS.cog}</button>
         </div>
-        <div class="bb-pill bb-castle-goal">
-          ${ICONS.star}
-          <span data-el="goal-text">Enter Castle Anytime!</span>
+        <div class="bb-top-right-sub">
+          <div class="bb-pill bb-compass-pill">
+            <span class="bb-compass-arrow" data-el="compass-arrow">${ICONS.compass}</span>
+            <span data-el="compass-label">CASTLE</span>
+          </div>
+          <div class="bb-minimap" data-el="minimap"></div>
         </div>
-        <div class="bb-pill bb-compass-pill">
-          <span class="bb-compass-arrow" data-el="compass-arrow">${ICONS.compass}</span>
-          <span data-el="compass-label">CASTLE GATE</span>
-        </div>
-        <div class="bb-minimap" data-el="minimap"></div>
       </div>
 
       <!-- Right Column: Perks [P], Wardrobe [B], Forge [F], Bakery -->
@@ -375,7 +372,6 @@ export class HudOverlay {
     this.bossFillEl = q('boss-fill');
     this.bossNumEl = q('boss-num');
     this.zoneLabelEl = q('zone-label');
-    this.goalTextEl = q('goal-text');
     this.compassArrowEl = q('compass-arrow');
     this.compassLabelEl = q('compass-label');
     this.minimapEl = q('minimap');
@@ -397,7 +393,7 @@ export class HudOverlay {
     this.dashTimerEl = q('dash-timer');
 
     const hintPill = q<HTMLDivElement>('hint-pill');
-    window.setTimeout(() => hintPill.classList.add('bb-hidden'), 10000);
+    window.setTimeout(() => hintPill.classList.add('bb-hidden'), 5500);
 
     this.overlayEl.querySelectorAll<HTMLElement>('[data-open]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -515,7 +511,7 @@ export class HudOverlay {
     this.xpNumEl.textContent = `${Math.floor(snap.xp)} / ${snap.xpToNext}`;
 
     this.objTextEl.textContent = snap.objectiveText;
-    this.bountyTextEl.textContent = `Bounty: ${snap.bountyTitle} (${snap.bountyProgress}/${snap.bountyGoal}) • ${snap.bountyRewardText}`;
+    this.bountyTextEl.textContent = `${snap.bountyTitle} (${snap.bountyProgress}/${snap.bountyGoal}) • ${snap.bountyRewardText}`;
     this.dailyDotEl.classList.toggle('bb-hidden', !saveSystem.canClaimDaily());
     this.luckyDotEl.classList.toggle('bb-hidden', snap.spinTickets <= 0);
     this.nearStationNow = snap.nearStation;
@@ -535,13 +531,7 @@ export class HudOverlay {
     this.screenFxEl.classList.toggle('low-hp', snap.hp > 0 && snap.hp / Math.max(1, snap.maxHp) < 0.32);
     this.screenFxEl.classList.toggle('fever', snap.feverRemaining > 0);
     this.zoneLabelEl.textContent =
-      snap.area === 'spire' ? `Spire F${snap.spireFloor}` : snap.area === 'castle' ? 'Castle Hall' : snap.zone.worldCode;
-    this.goalTextEl.textContent =
-      snap.area === 'spire'
-        ? `Best Floor: ${snap.bestSpireFloor}`
-        : snap.area === 'castle'
-          ? 'Throne, Vault & Spire!'
-          : 'Roam World / Castle / Spire!';
+      snap.area === 'spire' ? `Spire F${snap.spireFloor}` : snap.area === 'castle' ? 'Castle' : snap.zone.worldCode;
 
     this.compassArrowEl.style.transform = `rotate(${snap.compassAngleDeg.toFixed(1)}deg)`;
     this.compassLabelEl.textContent = snap.compassLabel;
