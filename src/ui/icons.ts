@@ -9,7 +9,7 @@ export const ICONS = {
 
   pin: `<svg viewBox="0 0 28 28" width="18" height="18" fill="none"><path d="M14 25s7.5-7.4 7.5-13a7.5 7.5 0 1 0-15 0c0 5.6 7.5 13 7.5 13Z" fill="#3FE6FF" stroke="#0B0F26" stroke-width="2.4"/><circle cx="14" cy="12" r="3" fill="#0B0F26"/></svg>`,
 
-  cog: `<svg viewBox="0 0 28 28" width="22" height="22" fill="none"><path d="M14 4l2.2 2.4 3.2-.4.8 3.1 2.9 1.6-1 3 1 3-2.9 1.6-.8 3.1-3.2-.4L14 24l-2.2-2.4-3.2.4-.8-3.1-2.9-1.6 1-3-1-3 2.9-1.6.8-3.1 3.2.4L14 4Z" fill="#CBD5F5" stroke="#0B0F26" stroke-width="2.4" stroke-linejoin="round"/><circle cx="14" cy="14" r="3.8" fill="#141B3A" stroke="#0B0F26" stroke-width="2.2"/></svg>`,
+  cog: `<svg viewBox="0 0 28 28" width="22" height="22" fill="none"><path d="M12.2 3h3.6l.6 2.6a7.5 7.5 0 0 1 2 .9l2.3-1.4 2.5 2.5-1.4 2.3c.4.6.7 1.3.9 2L25 12.2v3.6l-2.6.6a7.5 7.5 0 0 1-.9 2l1.4 2.3-2.5 2.5-2.3-1.4a7.5 7.5 0 0 1-2 .9L15.8 25h-3.6l-.6-2.6a7.5 7.5 0 0 1-2-.9l-2.3 1.4-2.5-2.5 1.4-2.3a7.5 7.5 0 0 1-.9-2L3 15.8v-3.6l2.6-.6c.2-.7.5-1.4.9-2L5.1 7.3l2.5-2.5 2.3 1.4c.6-.4 1.3-.7 2-.9L12.2 3Z" fill="#E2E8F0" stroke="#0B0F26" stroke-width="2" stroke-linejoin="round"/><circle cx="14" cy="14" r="3.6" fill="#3FE6FF" stroke="#0B0F26" stroke-width="2"/></svg>`,
 
   star: `<svg viewBox="0 0 28 28" width="22" height="22" fill="none"><polygon points="14,3 17.3,10 25,11 19.4,16.4 20.8,24 14,20.3 7.2,24 8.6,16.4 3,11 10.7,10" fill="#FFD23F" stroke="#0B0F26" stroke-width="2.4" stroke-linejoin="round"/></svg>`,
 
@@ -60,4 +60,6 @@ export const ICONS = {
   compass: `<svg viewBox="0 0 28 28" width="22" height="22" fill="none"><polygon points="14,3 22,22 14,18 6,22" fill="#3FE6FF" stroke="#0B0F26" stroke-width="2.4" stroke-linejoin="round"/></svg>`,
 
   wheel: `<svg viewBox="0 0 28 28" width="22" height="22" fill="none"><circle cx="14" cy="14" r="10.5" fill="#FFD23F" stroke="#0B0F26" stroke-width="2.4"/><path d="M14 3.5V24.5M4.8 8.8l18.4 10.4M23.2 8.8L4.8 19.2" stroke="#0B0F26" stroke-width="2"/><circle cx="14" cy="14" r="3.2" fill="#FF4D8D" stroke="#0B0F26" stroke-width="2"/></svg>`,
+
+  map: `<svg viewBox="0 0 28 28" width="20" height="20" fill="none"><polygon points="3,6 10,4 18,7 25,4 25,22 18,24 10,21 3,24" fill="#3FE6FF" stroke="#0B0F26" stroke-width="2.2" stroke-linejoin="round"/><path d="M10 4v17M18 7v17" stroke="#0B0F26" stroke-width="2"/></svg>`,
 } as const;

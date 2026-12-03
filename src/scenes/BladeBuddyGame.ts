@@ -35,6 +35,17 @@ import {
   createSlimeFaceTexture,
 } from '../world/ProceduralTextures';
 import { WorldArea, WorldBuilder } from '../world/WorldBuilder';
+import { AtmosphereSystem, DayPeriod } from '../world/AtmosphereSystem';
+import {
+  DAY_NIGHT_CONFIG,
+  getBiomeAtWorldPos,
+  getChunkKey,
+  WORLD_LANDMARKS,
+  WORLD_STREAM_CONFIG,
+  WORLD_WAYPOINTS,
+  worldToChunk,
+} from '../config/worldConfig';
+import { WorldChunkManager } from '../world/WorldChunkManager';
 
 export type RunState = 'playing' | 'levelup' | 'paused' | 'victory' | 'gameover' | 'spire_choice';
 export type QuestStage = 'meadow_waves' | 'gatekeeper' | 'enter_castle' | 'dragon_boss';
@@ -123,6 +134,17 @@ export interface HudSnapshot {
   rerollsLeft: number;
   activePerks: Array<{ def: PerkDef; stacks: number }>;
   qualityTier: string;
+  biomeId: ZoneId;
+  biomeName: string;
+  dayPeriod: DayPeriod;
+  dayPhase: number;
+  isNight: boolean;
+  fastTravelCd: number;
+  activeChunks: number;
+  exploredChunks: string[];
+  discoveredWaypoints: string[];
+  customPin: { x: number; z: number } | null;
+  compassPois: Array<{ name: string; distM: number; angleDeg: number; color: string }>;
   damageNumbers: FloatingDamageView[];
   enemyHpBars: EnemyHpBarView[];
 }
@@ -131,6 +153,7 @@ interface EnemySlot {
   active: boolean;
   id: number;
   kind: EnemyTypeId;
+  isNightmare: boolean;
   x: number;
   z: number;
   prevX: number;
@@ -315,6 +338,8 @@ export class BladeBuddyGame {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private world = new WorldBuilder();
+  private chunkManager = new WorldChunkManager();
+  private atmosphere = new AtmosphereSystem();
   private hero: HeroRig;
   private heroAuraRing!: THREE.Mesh;
   private guideArrowMesh!: THREE.Mesh;
@@ -473,6 +498,8 @@ export class BladeBuddyGame {
   private shakeTimer = 0;
   private shakeIntensity = 0;
 
+  private fastTravelCd = 0;
+  private hazardCooldown = 0;
   private spawnTimer = 0.5;
   private castleSpawnTimer = 2.0;
   private camYaw = 0;
@@ -504,10 +531,12 @@ export class BladeBuddyGame {
 
     this.scene = new THREE.Scene();
     const aspect = Math.max(0.3, container.clientWidth) / Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(SIM_CONFIG.camera.fov, aspect, 0.5, 200);
+    this.camera = new THREE.PerspectiveCamera(SIM_CONFIG.camera.fov, aspect, 0.5, 520);
     this.updateResponsiveCamera(aspect);
 
     this.world.build(this.scene, this.currentZone);
+    this.chunkManager.mount(this.scene, save.discoveredWaypoints);
+    this.atmosphere.mount(this.scene);
 
     const charDef = CHARACTERS.find((c) => c.id === save.selectedCharacter) ?? CHARACTERS[0]!;
     const skDef = SIDEKICKS.find((s) => s.id === save.selectedSidekick) ?? SIDEKICKS[0]!;
@@ -543,6 +572,39 @@ export class BladeBuddyGame {
     this.initInstancedPools();
     this.initDataPools();
     this.resetRun();
+
+    (window as unknown as Record<string, unknown>).__bbDebug = {
+      getStats: () => ({
+        area: this.area,
+        x: Math.round(this.heroX * 10) / 10,
+        z: Math.round(this.heroZ * 10) / 10,
+        biome: getBiomeAtWorldPos(this.heroX, this.heroZ).id,
+        activeChunks: this.chunkManager.getActiveChunkCount(),
+        period: this.atmosphere.getPeriod(),
+        isNight: this.atmosphere.isNight(),
+        exploredCount: saveSystem.get().exploredChunks.length,
+        waypoints: saveSystem.get().discoveredWaypoints.length,
+        drawCalls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        enemiesActive: this.enemies.filter((e) => e.active).length,
+      }),
+      setDayPhase: (p: number) => {
+        this.atmosphere.setPhase(p);
+        this.emitHud();
+      },
+      teleport: (x: number, z: number) => {
+        this.area = 'exterior';
+        this.world.setArea('exterior');
+        this.chunkManager.setVisible(true);
+        this.heroX = x;
+        this.heroZ = z;
+        this.prevHeroX = x;
+        this.prevHeroZ = z;
+        this.chunkManager.update(0, x, z);
+        this.syncCameraImmediate();
+        this.emitHud();
+      },
+    };
 
     window.addEventListener('resize', this.handleResize);
   }
@@ -678,12 +740,32 @@ export class BladeBuddyGame {
     this.meteorMesh = new THREE.InstancedMesh(metGeo, new THREE.MeshBasicMaterial({ color: TOKENS.hex.dangerPink, side: THREE.DoubleSide, transparent: true, opacity: 0.72, depthWrite: false }), 16);
     this.meteorMesh.frustumCulled = false;
     this.scene.add(this.meteorMesh);
+
+    this.slimeMesh.count = 0;
+    this.slimeOutlineMesh.count = 0;
+    this.armorMesh.count = 0;
+    this.armorOutlineMesh.count = 0;
+    this.flyerMesh.count = 0;
+    this.flyerOutlineMesh.count = 0;
+    this.enemyShadowMesh.count = 0;
+    this.bladeMesh.count = 0;
+    this.bladeOutlineMesh.count = 0;
+    this.bladeTrailMesh.count = 0;
+    this.fireballMesh.count = 0;
+    this.coinMesh.count = 0;
+    this.coinOutlineMesh.count = 0;
+    this.coinRingMesh.count = 0;
+    this.foodMesh.count = 0;
+    this.particleMesh.count = 0;
+    this.shockwaveMesh.count = 0;
+    this.lightningMesh.count = 0;
+    this.meteorMesh.count = 0;
   }
 
   private initDataPools(): void {
     for (let i = 0; i < SIM_CONFIG.maxEnemies; i++) {
       this.enemies.push({
-        active: false, id: 0, kind: 'gloop', x: 0, z: 0, prevX: 0, prevZ: 0, hp: 0, maxHp: 1,
+        active: false, id: 0, kind: 'gloop', isNightmare: false, x: 0, z: 0, prevX: 0, prevZ: 0, hp: 0, maxHp: 1,
         speed: 3, radius: 0.9, damage: 10, facingYaw: 0, wobblePhase: i * 0.65,
         flashTimer: 0, squashTimer: 0, contactCooldown: 0, chillTimer: 0, dashTimer: 2, dashDirX: 0, dashDirZ: 0, dashingLeft: 0,
       });
@@ -849,7 +931,56 @@ export class BladeBuddyGame {
     saveSystem.saveNow();
     this.currentZone = z;
     this.world.applyZoneTheme(z);
-    this.resetRun();
+    if (zoneId === 'sugar') {
+      this.fastTravelToWaypoint('wp_sugar_arch', true);
+    } else if (zoneId === 'lava') {
+      this.fastTravelToWaypoint('wp_lava_bridge', true);
+    } else {
+      this.resetRun();
+    }
+  }
+
+  public fastTravelToWaypoint(wpId: string, bypassCooldown = false): boolean {
+    const wp = WORLD_WAYPOINTS.find((w) => w.id === wpId);
+    if (!wp) return false;
+    const save = saveSystem.get();
+    if (!wp.startDiscovered && !save.discoveredWaypoints.includes(wp.id) && !bypassCooldown) {
+      return false;
+    }
+    if (!bypassCooldown && this.fastTravelCd > 0) return false;
+
+    this.area = 'exterior';
+    this.world.setArea('exterior');
+    this.chunkManager.setVisible(true);
+    this.chunkManager.setVisible(true);
+    this.dragonRig.root.visible = false;
+    this.dragonActive = false;
+    for (const gr of this.golemRigs) gr.root.visible = false;
+    for (const ep of this.enemyProjs) ep.active = false;
+    for (const m of this.meteors) m.active = false;
+
+    this.heroX = wp.x;
+    this.heroY = 0;
+    this.heroVy = 0;
+    this.heroZ = wp.z;
+    this.prevHeroX = wp.x;
+    this.prevHeroZ = wp.z;
+    this.chunkManager.update(0, wp.x, wp.z);
+    this.chunkManager.markWaypointDiscovered(wp.id);
+    saveSystem.discoverWaypoint(wp.id);
+    if (!bypassCooldown) {
+      this.fastTravelCd = WORLD_STREAM_CONFIG.fastTravelCooldownSec;
+    }
+    audioSystem.playPortalWhoosh();
+    this.showToast(`FAST TRAVELED`, wp.name);
+    this.syncCameraImmediate();
+    this.emitHud();
+    return true;
+  }
+
+  public setCustomPin(pin: { x: number; z: number } | null): void {
+    saveSystem.setCustomPin(pin);
+    this.emitHud();
   }
 
   private refreshDerivedStats(): void {
@@ -868,6 +999,7 @@ export class BladeBuddyGame {
     this.area = 'exterior';
     this.questStage = 'meadow_waves';
     this.world.setArea('exterior');
+    this.chunkManager.setVisible(true);
     this.world.setGateOpen(true);
     this.world.resetProps();
 
@@ -972,6 +1104,7 @@ export class BladeBuddyGame {
     this.showToast('SLICE & ADVANCE!', 'Follow the Arrow • Defeat Slimes & Storm the Castle!');
     this.runState = 'playing';
     audioSystem.setFocusPaused(false);
+    crazyGames.loadingStop();
     crazyGames.gameplayStart();
     this.syncCameraImmediate();
     this.emitHud();
@@ -981,6 +1114,7 @@ export class BladeBuddyGame {
     this.area = 'castle';
     this.questStage = 'dragon_boss';
     this.world.setArea('castle');
+    this.chunkManager.setVisible(false);
     audioSystem.playPortalWhoosh();
     this.progressBounty('castle', 1);
 
@@ -1030,6 +1164,7 @@ export class BladeBuddyGame {
   private exitCastleToMeadow(): void {
     this.area = 'exterior';
     this.world.setArea('exterior');
+    this.chunkManager.setVisible(true);
     audioSystem.playPortalWhoosh();
     this.dragonRig.root.visible = false;
     this.dragonActive = false;
@@ -1049,6 +1184,7 @@ export class BladeBuddyGame {
     this.area = 'spire';
     this.spireFloor = Math.max(1, floor);
     this.world.setArea('spire');
+    this.chunkManager.setVisible(false);
     this.world.applySpireTheme(this.spireFloor);
     this.world.resetSpireProps();
     audioSystem.playPortalWhoosh();
@@ -1136,6 +1272,7 @@ export class BladeBuddyGame {
 
     this.area = 'exterior';
     this.world.setArea('exterior');
+    this.chunkManager.setVisible(true);
     this.dragonRig.root.visible = false;
     this.dragonActive = false;
     for (const gr of this.golemRigs) gr.root.visible = false;
@@ -1307,6 +1444,8 @@ export class BladeBuddyGame {
     if (this.hurtFlashTimer > 0) this.hurtFlashTimer = Math.max(0, this.hurtFlashTimer - dt);
     if (this.happyTimer > 0) this.happyTimer = Math.max(0, this.happyTimer - dt);
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    if (this.fastTravelCd > 0) this.fastTravelCd = Math.max(0, this.fastTravelCd - dt);
+    if (this.hazardCooldown > 0) this.hazardCooldown = Math.max(0, this.hazardCooldown - dt);
     if (this.dashCd > 0) this.dashCd = Math.max(0, this.dashCd - dt * cdSpeed);
     if (this.superCd > 0) this.superCd = Math.max(0, this.superCd - dt * cdSpeed);
     if (this.cycloneCd > 0) this.cycloneCd = Math.max(0, this.cycloneCd - dt * cdSpeed);
@@ -1503,11 +1642,52 @@ export class BladeBuddyGame {
       }
     }
 
-    // Clamp Massive World Bounds & Seamless Portals (Open Castle + Endless Sky Spire!)
+    // Clamp Massive Seamless Open World Bounds & Stream Chunks + Portals
     if (this.area === 'exterior') {
-      this.heroX = Math.max(-72, Math.min(72, this.heroX));
-      this.heroZ = Math.max(-71, Math.min(62, this.heroZ));
-      if (this.heroZ <= -67.2 && Math.abs(this.heroX) < 5.0) {
+      const bound = WORLD_STREAM_CONFIG.worldHalfExtent;
+      this.heroX = Math.max(-bound, Math.min(bound, this.heroX));
+      this.heroZ = Math.max(-bound, Math.min(bound, this.heroZ));
+
+      const chunkRes = this.chunkManager.update(dt, this.heroX, this.heroZ);
+      const curChunk = worldToChunk(this.heroX, this.heroZ);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const rx = curChunk.cx + dx;
+          const rz = curChunk.cz + dz;
+          if (
+            rx >= WORLD_STREAM_CONFIG.minChunkCoord &&
+            rx <= WORLD_STREAM_CONFIG.maxChunkCoord &&
+            rz >= WORLD_STREAM_CONFIG.minChunkCoord &&
+            rz <= WORLD_STREAM_CONFIG.maxChunkCoord
+          ) {
+            saveSystem.revealChunk(getChunkKey(rx, rz));
+          }
+        }
+      }
+      if (chunkRes.newlyDiscovered) {
+        const wp = chunkRes.newlyDiscovered;
+        if (saveSystem.discoverWaypoint(wp.id)) {
+          save.coins += 80;
+          save.gems += 2;
+          audioSystem.playPortalWhoosh();
+          this.spawnPopParticles(this.heroX, 1.4, this.heroZ, TOKENS.hex.cyan, 20);
+          this.showToast('WAYPOINT UNLOCKED!', `${wp.name} (+80 Coins & +2 Gems)`);
+        }
+      }
+
+      const hazard = this.chunkManager.sampleHazardAt(this.heroX, this.heroZ);
+      if (hazard === 'lava_pool' && this.hazardCooldown <= 0 && this.dashTimer <= 0) {
+        this.hazardCooldown = 0.9;
+        this.hp = Math.max(1, this.hp - 8);
+        this.hurtFlashTimer = 0.14;
+        this.spawnDamagePop(this.heroX, 2.5, this.heroZ, 'LAVA -8', false);
+        this.spawnPopParticles(this.heroX, 0.7, this.heroZ, TOKENS.hex.primaryOrange, 10);
+      } else if (hazard === 'frosting_boost') {
+        this.heroX += moveX * 3.4 * dt;
+        this.heroZ += moveZ * 3.4 * dt;
+      }
+
+      if (this.heroZ <= -67.2 && this.heroZ >= -75 && Math.abs(this.heroX) < 5.0) {
         this.enterCastleInterior();
         return;
       }
@@ -1650,9 +1830,9 @@ export class BladeBuddyGame {
       }
     }
 
-    // Spawning in Meadow & Castle
+    // Spawning in Open World (Meadow, Sugar Canyon, Lava Lagoon) & Castle
     if (this.area === 'exterior') {
-      if (this.questStage === 'meadow_waves') {
+      if (this.questStage === 'meadow_waves' || Math.abs(this.heroX) > 96 || Math.abs(this.heroZ) > 84) {
         this.spawnTimer -= dt;
         if (this.spawnTimer <= 0) {
           this.spawnTimer = Math.max(0.45, 1.05 - this.waveNumber * 0.12);
@@ -1666,7 +1846,12 @@ export class BladeBuddyGame {
       this.pinataTimer -= dt;
       if (this.pinataTimer <= 0) {
         this.pinataTimer = 24;
-        this.spawnEnemy('pinata', Math.max(-64, Math.min(64, this.heroX + (Math.random() - 0.5) * 18)), Math.max(-60, Math.min(20, this.heroZ - 8)));
+        const maxE = WORLD_STREAM_CONFIG.worldHalfExtent - 16;
+        this.spawnEnemy(
+          'pinata',
+          Math.max(-maxE, Math.min(maxE, this.heroX + (Math.random() - 0.5) * 18)),
+          Math.max(-maxE, Math.min(maxE, this.heroZ - 8))
+        );
         this.showToast('LOOT PINATA!', 'Chase down the Golden Pinata for Gems & Pie!');
       }
     } else if (this.area === 'castle') {
@@ -2505,20 +2690,28 @@ export class BladeBuddyGame {
     const slot = this.enemies.find((e) => !e.active);
     if (!slot) return;
     const stats = ENEMY_STATS[kind];
-    const zoneScale = (this.currentZone.id === 'lava' ? 2.0 : this.currentZone.id === 'sugar' ? 1.45 : 1.0) * extraScale;
 
     let x = customX;
     let z = customZ;
     if (x === undefined || z === undefined) {
       const a = Math.random() * Math.PI * 2;
       const dist = 16 + Math.random() * 10;
-      x = Math.max(-68, Math.min(68, this.heroX + Math.cos(a) * dist));
-      z = Math.max(-62, Math.min(28, this.heroZ + Math.sin(a) * dist));
+      const maxE = WORLD_STREAM_CONFIG.worldHalfExtent - 8;
+      x = Math.max(-maxE, Math.min(maxE, this.heroX + Math.cos(a) * dist));
+      z = Math.max(-maxE, Math.min(maxE, this.heroZ + Math.sin(a) * dist));
     }
+
+    const posBiome = this.area === 'exterior' ? getBiomeAtWorldPos(x, z).id : this.currentZone.id;
+    const isNight = this.area === 'exterior' && this.atmosphere.isNight() && kind !== 'pinata';
+    const zoneScale =
+      (posBiome === 'lava' ? 1.85 : posBiome === 'sugar' ? 1.4 : 1.0) *
+      (isNight ? DAY_NIGHT_CONFIG.nightHpMultiplier : 1) *
+      extraScale;
 
     slot.active = true;
     slot.id = this.nextEnemyId++;
     slot.kind = kind;
+    slot.isNightmare = isNight;
     slot.x = x;
     slot.z = z;
     slot.prevX = x;
@@ -2610,7 +2803,8 @@ export class BladeBuddyGame {
       const coinForge = (save.forgeLevels['coinBonus'] ?? 0) * 0.15;
       const kingPerk = (this.perkStacks.get('kings_grace') ?? 0) * 0.45;
       const skCoin = skDef.id === 'gold_slime' ? 0.25 : 0;
-      const coinMult = 1 + coinForge + kingPerk + charDef.coinBonus + skCoin;
+      const nightMult = e.isNightmare ? DAY_NIGHT_CONFIG.nightLootMultiplier : 1;
+      const coinMult = (1 + coinForge + kingPerk + charDef.coinBonus + skCoin) * nightMult;
 
       this.spawnPopParticles(e.x, 0.9, e.z, TOKENS.hex.rewardGold, e.kind === 'golem' || e.kind === 'pinata' ? 24 : 10);
       this.spawnPopParticles(e.x, 0.9, e.z, stats.colorHex, 6);
@@ -2637,7 +2831,7 @@ export class BladeBuddyGame {
         }
       }
 
-      this.grantXp(stats.xpValue);
+      this.grantXp(stats.xpValue * nightMult);
 
       if (e.kind === 'splitty') {
         this.spawnEnemy('sprout', e.x - 1.0, e.z);
@@ -2809,7 +3003,8 @@ export class BladeBuddyGame {
       this.heroAuraRing.visible = false;
     }
 
-    // Visual Ground Guide Arrow: points at nearby enemy during combat, or next Gate / Boss / Exit!
+    // Visual Ground Guide Arrow: points to Custom Map Pin first, else nearby enemy or Gate / Boss / Exit!
+    const customPin = saveSystem.get().customPin;
     let guideX = 0;
     let guideZ = -69;
     let guideColor: number = TOKENS.hex.cyan;
@@ -2826,7 +3021,11 @@ export class BladeBuddyGame {
       }
       return best;
     };
-    if (this.area === 'spire') {
+    if (this.area === 'exterior' && customPin) {
+      guideX = customPin.x;
+      guideZ = customPin.z;
+      guideColor = TOKENS.hex.dangerPink;
+    } else if (this.area === 'spire') {
       if (this.dragonActive) {
         guideX = this.dragonX;
         guideZ = this.dragonZ;
@@ -2895,6 +3094,16 @@ export class BladeBuddyGame {
       iz - Math.cos(this.camYaw) * 4.5
     );
     this.camera.lookAt(this.camTarget);
+    this.world.syncSkyToCamera(this.camera.position.x, this.camera.position.z);
+    const activeBiome = getBiomeAtWorldPos(this.heroX, this.heroZ);
+    this.atmosphere.update(
+      dt,
+      activeBiome,
+      this.area === 'exterior',
+      this.heroX,
+      this.heroZ,
+      this.world.getAtmosphereRefs()
+    );
 
     this.syncEnemyInstances(alpha, dt);
     this.syncBladeInstances(alpha);
@@ -2957,9 +3166,11 @@ export class BladeBuddyGame {
           ? 0xffffff
           : e.chillTimer > 0
             ? TOKENS.hex.cyan
-            : e.kind === 'pinata'
-              ? (Math.floor(this.elapsedSec * 8) % 2 === 0 ? TOKENS.hex.rewardGold : TOKENS.hex.dangerPink)
-              : ENEMY_STATS[e.kind].colorHex;
+            : e.isNightmare
+              ? (Math.floor(this.elapsedSec * 6) % 2 === 0 ? 0xa855f7 : 0xf43f5e)
+              : e.kind === 'pinata'
+                ? (Math.floor(this.elapsedSec * 8) % 2 === 0 ? TOKENS.hex.rewardGold : TOKENS.hex.dangerPink)
+                : ENEMY_STATS[e.kind].colorHex;
       this.dummyColor.setHex(colorHex);
 
       if (isArmor) {
@@ -3309,7 +3520,12 @@ export class BladeBuddyGame {
       })
       .filter((x): x is { def: PerkDef; stacks: number } => Boolean(x));
 
-    const golem = this.enemies.find((e) => e.active && e.kind === 'golem');
+    const golem = this.enemies.find(
+      (e) =>
+        e.active &&
+        e.kind === 'golem' &&
+        (this.questStage === 'gatekeeper' || Math.hypot(e.x - this.heroX, e.z - this.heroZ) < 30)
+    );
     const bossActive = this.dragonActive || Boolean(golem);
     const compass = this.getCompass();
     const curBounty = BOUNTY_DEFS[save.bountyIndex % BOUNTY_DEFS.length]!;
@@ -3329,6 +3545,13 @@ export class BladeBuddyGame {
       for (const op of this.world.outposts) {
         minimapDots.push({ x: op.x, z: op.z, color: op.captured ? '#3DDC5A' : '#FFD23F', size: 5 });
       }
+      for (const wp of WORLD_WAYPOINTS) {
+        const disc = wp.startDiscovered || save.discoveredWaypoints.includes(wp.id);
+        minimapDots.push({ x: wp.x, z: wp.z, color: disc ? '#3FE6FF' : '#94A3B8', size: 5 });
+      }
+      if (save.customPin) {
+        minimapDots.push({ x: save.customPin.x, z: save.customPin.z, color: '#FF4D8D', size: 6 });
+      }
       for (const e of this.enemies) {
         if (!e.active) continue;
         if (e.kind === 'golem' || e.kind === 'pinata') {
@@ -3345,6 +3568,19 @@ export class BladeBuddyGame {
       if (golem) minimapDots.push({ x: golem.x, z: golem.z, color: '#D946EF', size: 6 });
     }
 
+    const activeBiome = getBiomeAtWorldPos(this.heroX, this.heroZ);
+    const compassPois = WORLD_LANDMARKS.map((lm) => {
+      const dx = lm.x - this.heroX;
+      const dz = lm.z - this.heroZ;
+      const distM = Math.round(Math.hypot(dx, dz));
+      const worldAngle = Math.atan2(dx, -dz);
+      const angleDeg = ((worldAngle - this.camYaw) * 180) / Math.PI;
+      return { name: lm.name, distM, angleDeg, color: lm.color };
+    })
+      .filter((p) => p.distM > 5)
+      .sort((a, b) => a.distM - b.distM)
+      .slice(0, 3);
+
     this.onHudUpdate({
       state: this.runState,
       area: this.area,
@@ -3353,7 +3589,7 @@ export class BladeBuddyGame {
       spireRemaining: this.spireKillsLeft + (this.dragonActive ? 1 : 0),
       outpostCapturePct: this.activeOutpostPct,
       outpostName: this.activeOutpostName,
-      minimapHalf: this.area === 'exterior' ? 74 : this.area === 'castle' ? 34 : 26,
+      minimapHalf: this.area === 'exterior' ? 96 : this.area === 'castle' ? 34 : 26,
       minimapHeroX: this.heroX,
       minimapHeroZ: this.heroZ,
       minimapDots,
@@ -3403,6 +3639,17 @@ export class BladeBuddyGame {
       rerollsLeft: this.rerollsLeft,
       activePerks,
       qualityTier: qualityScaler.getTier(),
+      biomeId: activeBiome.id,
+      biomeName: activeBiome.name,
+      dayPeriod: this.atmosphere.getPeriod(),
+      dayPhase: this.atmosphere.getPhase(),
+      isNight: this.atmosphere.isNight(),
+      fastTravelCd: this.fastTravelCd,
+      activeChunks: this.chunkManager.getActiveChunkCount(),
+      exploredChunks: save.exploredChunks,
+      discoveredWaypoints: save.discoveredWaypoints,
+      customPin: save.customPin,
+      compassPois,
       damageNumbers: this.damageViews,
       enemyHpBars: this.enemyHpViews,
     });

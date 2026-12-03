@@ -106,10 +106,12 @@ export class WorldBuilder {
   private castleSpirePortal!: THREE.Group;
   private exitPortal!: THREE.Group;
 
-  private groundMat!: THREE.MeshLambertMaterial;
   private spireFloorMat!: THREE.MeshLambertMaterial;
   private waterTex!: THREE.CanvasTexture;
   private skyMat!: THREE.ShaderMaterial;
+  private skyMesh!: THREE.Mesh;
+  private hemiLight!: THREE.HemisphereLight;
+  private sunLight!: THREE.DirectionalLight;
   private currentZone!: ZoneDef;
   private currentArea: WorldArea = 'exterior';
   private elapsed = 0;
@@ -124,42 +126,45 @@ export class WorldBuilder {
   public build(scene: THREE.Scene, initialZone: ZoneDef): void {
     this.scene = scene;
     this.currentZone = initialZone;
-    scene.fog = new THREE.Fog(initialZone.skyBottom, 64, 165);
+    scene.fog = new THREE.Fog(initialZone.skyBottom, 78, 225);
 
-    const hemi = new THREE.HemisphereLight(0xffffff, TOKENS.hex.grassDark, 1.32);
-    scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0xffffff, TOKENS.hex.grassDark, 1.32);
+    scene.add(this.hemiLight);
 
-    const sun = new THREE.DirectionalLight(0xfffbe8, 1.45);
-    sun.position.set(32, 54, 30);
-    scene.add(sun);
+    this.sunLight = new THREE.DirectionalLight(0xfffbe8, 1.45);
+    this.sunLight.position.set(32, 54, 30);
+    scene.add(this.sunLight);
 
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
+      fog: false,
       uniforms: {
         topColor: { value: new THREE.Color(initialZone.skyTop) },
         bottomColor: { value: new THREE.Color(initialZone.skyBottom) },
       },
       vertexShader: `
-        varying vec3 vWorldPos;
+        varying vec3 vLocalPos;
         void main() {
+          vLocalPos = position;
           vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldPos = wp.xyz;
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
       fragmentShader: `
         uniform vec3 topColor;
         uniform vec3 bottomColor;
-        varying vec3 vWorldPos;
+        varying vec3 vLocalPos;
         void main() {
-          float h = normalize(vWorldPos).y;
-          float t = clamp(h * 1.4, 0.0, 1.0);
+          float h = normalize(vLocalPos).y;
+          float t = smoothstep(-0.08, 0.48, h);
           gl_FragColor = vec4(mix(bottomColor, topColor, t), 1.0);
         }
       `,
     });
-    scene.add(new THREE.Mesh(new THREE.SphereGeometry(175, 24, 16), this.skyMat));
+    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(260, 28, 18), this.skyMat);
+    this.skyMesh.frustumCulled = false;
+    scene.add(this.skyMesh);
 
     this.buildExterior(initialZone);
     this.buildCastleInterior();
@@ -168,6 +173,26 @@ export class WorldBuilder {
     scene.add(this.exteriorGroup, this.castleGroup, this.spireGroup);
     this.setGateOpen(true);
     this.setArea('exterior');
+  }
+
+  public syncSkyToCamera(camX: number, camZ: number): void {
+    if (this.skyMesh) {
+      this.skyMesh.position.set(camX, 0, camZ);
+    }
+  }
+
+  public getAtmosphereRefs(): {
+    skyMat: THREE.ShaderMaterial;
+    hemi: THREE.HemisphereLight;
+    sun: THREE.DirectionalLight;
+    fog: THREE.Fog | null;
+  } {
+    return {
+      skyMat: this.skyMat,
+      hemi: this.hemiLight,
+      sun: this.sunLight,
+      fog: this.scene.fog instanceof THREE.Fog ? this.scene.fog : null,
+    };
   }
 
   public setArea(area: WorldArea): void {
@@ -247,11 +272,6 @@ export class WorldBuilder {
 
   public applyZoneTheme(zone: ZoneDef): void {
     this.currentZone = zone;
-    const tex = createStudTexture(zone.groundColor, zone.groundShade, zone.groundHighlight, 48);
-    this.groundMat.map?.dispose();
-    this.groundMat.map = tex;
-    this.groundMat.needsUpdate = true;
-
     if (this.currentArea === 'exterior') {
       (this.skyMat.uniforms['topColor']!.value as THREE.Color).set(zone.skyTop);
       (this.skyMat.uniforms['bottomColor']!.value as THREE.Color).set(zone.skyBottom);
@@ -261,14 +281,8 @@ export class WorldBuilder {
     }
   }
 
-  private buildExterior(zone: ZoneDef): void {
-    // Huge 176x176 Studded Kingdom Ground!
-    const grassTex = createStudTexture(zone.groundColor, zone.groundShade, zone.groundHighlight, 48);
-    this.groundMat = new THREE.MeshLambertMaterial({ map: grassTex });
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(176, 176), this.groundMat);
-    ground.rotation.x = -Math.PI / 2;
-    this.exteriorGroup.add(ground);
-
+  private buildExterior(_zone: ZoneDef): void {
+    // Exterior ground tiles are streamed dynamically by WorldChunkManager (64x64 chunks).
     // Boomtown Safe Plaza at South-Center (0, +42)
     const plazaTex = createStudTexture(TOKENS.plazaGold, TOKENS.plazaRim, '#FFF099', 5);
     const plaza = new THREE.Mesh(
@@ -583,21 +597,21 @@ export class WorldBuilder {
 
     this.gatePortal = new THREE.Group();
     const portalDisc = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.0, 3.0, 0.26, 22),
-      new THREE.MeshBasicMaterial({ color: TOKENS.hex.cyan, transparent: true, opacity: 0.88 })
-    );
-    portalDisc.rotation.x = Math.PI / 2;
-    const portalRing = new THREE.Mesh(
-      new THREE.TorusGeometry(3.05, 0.24, 8, 28),
-      new THREE.MeshBasicMaterial({ color: TOKENS.hex.rewardGold })
+      new THREE.PlaneGeometry(5.6, 6.4),
+      new THREE.MeshBasicMaterial({
+        color: TOKENS.hex.cyan,
+        transparent: true,
+        opacity: 0.62,
+        side: THREE.DoubleSide,
+      })
     );
     const portalSign = new THREE.Mesh(
       new THREE.BoxGeometry(3.0, 0.64, 0.16),
       new THREE.MeshBasicMaterial({ map: createSignTexture('CASTLE', '#141B3A', '#3FE6FF') })
     );
     portalSign.position.set(0, 4.1, 0.5);
-    this.gatePortal.add(portalDisc, portalRing, portalSign);
-    this.gatePortal.position.set(0, 3.0, 2.0);
+    this.gatePortal.add(portalDisc, portalSign);
+    this.gatePortal.position.set(0, 3.2, 2.0);
     castle.add(this.gatePortal);
 
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 4.6, 8), goldMat);
@@ -904,23 +918,43 @@ export class WorldBuilder {
 
   private createSpirePortalMesh(label: string): THREE.Group {
     const g = new THREE.Group();
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(2.3, 0.24, 8, 24),
-      new THREE.MeshBasicMaterial({ color: TOKENS.hex.epicPurple })
+    const stoneMat = new THREE.MeshLambertMaterial({ color: TOKENS.hex.stoneDark });
+    const runeMat = new THREE.MeshBasicMaterial({ color: TOKENS.hex.epicPurple });
+
+    // Grounded stepped plinth so the portal reads as a solid stone monument (never a floating blob)
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.42, 2.0), stoneMat);
+    plinth.position.y = 0.21;
+
+    const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.75, 4.1, 0.9), stoneMat);
+    leftPillar.position.set(-2.0, 2.25, 0);
+    const rightPillar = leftPillar.clone();
+    rightPillar.position.x = 2.0;
+
+    const leftRune = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.2, 0.96), runeMat);
+    leftRune.position.set(-2.0, 2.2, 0);
+    const rightRune = leftRune.clone();
+    rightRune.position.x = 2.0;
+
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.72, 1.05), stoneMat);
+    lintel.position.set(0, 4.45, 0);
+
+    const doorway = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 3.8),
+      new THREE.MeshBasicMaterial({
+        color: TOKENS.hex.cyan,
+        transparent: true,
+        opacity: 0.45,
+        side: THREE.DoubleSide,
+      })
     );
-    ring.position.y = 2.4;
-    const disc = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.1, 2.1, 0.18, 20),
-      new THREE.MeshBasicMaterial({ color: TOKENS.hex.rewardGold, transparent: true, opacity: 0.85 })
-    );
-    disc.rotation.x = Math.PI / 2;
-    disc.position.y = 2.4;
+    doorway.position.set(0, 2.3, 0);
+
     const sign = new THREE.Mesh(
       new THREE.BoxGeometry(2.6, 0.56, 0.14),
       new THREE.MeshBasicMaterial({ map: createSignTexture(label, '#141B3A', '#FFD23F') })
     );
-    sign.position.set(0, 5.05, 0);
-    g.add(ring, disc, sign);
+    sign.position.set(0, 5.15, 0);
+    g.add(plinth, leftPillar, rightPillar, leftRune, rightRune, lintel, doorway, sign);
     return g;
   }
 

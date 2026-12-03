@@ -82,6 +82,8 @@ async function bootstrap(): Promise<void> {
     onSpireEnter: () => game.enterSpireFloor(1),
     onAppearanceChanged: () => game.applyEquippedLook(),
     onZoneSwitch: (zoneId) => game.switchZone(zoneId),
+    onFastTravel: (wpId) => game.fastTravelToWaypoint(wpId),
+    onSetPin: (pin) => game.setCustomPin(pin),
   });
 
   inputManager.attach(game.getCanvas(), {
@@ -96,6 +98,7 @@ async function bootstrap(): Promise<void> {
     onOpenWardrobe: () => hud?.openModal('wardrobe'),
     onOpenForge: () => hud?.openModal('forge'),
     onOpenLucky: () => hud?.openModal('lucky'),
+    onOpenMap: () => hud?.toggleMapModal(),
     onEatFood: () => game.eatBestFood(),
     onPickPerk: (idx) => game.pickPerk(idx),
     onRerollPerk: () => game.rerollPerks(),

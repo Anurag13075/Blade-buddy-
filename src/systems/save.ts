@@ -46,10 +46,13 @@ export interface BladeBuddySave {
   };
   leaderboard: Array<{ name: string; score: number }>;
   settings: BladeBuddySettings;
+  exploredChunks: string[];
+  discoveredWaypoints: string[];
+  customPin: { x: number; z: number } | null;
 }
 
 const DEFAULT_SAVE: BladeBuddySave = {
-  version: 3,
+  version: 4,
   coins: 150,
   gems: 10,
   xp: 0,
@@ -103,6 +106,9 @@ const DEFAULT_SAVE: BladeBuddySave = {
     lowQuality: false,
     qualityMode: 'auto',
   },
+  exploredChunks: ['0,0', '0,1', '-1,1', '1,1'],
+  discoveredWaypoints: ['wp_hub'],
+  customPin: null,
 };
 
 function getTodayKey(): string {
@@ -149,6 +155,17 @@ export class SaveSystem {
         unlockedEnchants: Array.isArray(p.unlockedEnchants)
           ? Array.from(new Set(['none', ...p.unlockedEnchants])) as EnchantId[]
           : base.unlockedEnchants,
+        exploredChunks: Array.isArray(p.exploredChunks)
+          ? Array.from(new Set([...base.exploredChunks, ...p.exploredChunks]))
+          : base.exploredChunks,
+        discoveredWaypoints: Array.isArray(p.discoveredWaypoints)
+          ? Array.from(new Set(['wp_hub', ...p.discoveredWaypoints]))
+          : base.discoveredWaypoints,
+        customPin:
+          p.customPin && typeof p.customPin.x === 'number' && typeof p.customPin.z === 'number'
+            ? { x: p.customPin.x, z: p.customPin.z }
+            : null,
+        version: 4,
       };
     } catch {
       this.data = cloneDefault();
@@ -217,6 +234,25 @@ export class SaveSystem {
 
   public setSettings(partial: Partial<BladeBuddySettings>): void {
     this.data.settings = { ...this.data.settings, ...partial };
+    this.saveNow();
+  }
+
+  public revealChunk(key: string): boolean {
+    if (this.data.exploredChunks.includes(key)) return false;
+    this.data.exploredChunks.push(key);
+    this.markDirty();
+    return true;
+  }
+
+  public discoverWaypoint(id: string): boolean {
+    if (this.data.discoveredWaypoints.includes(id)) return false;
+    this.data.discoveredWaypoints.push(id);
+    this.saveNow();
+    return true;
+  }
+
+  public setCustomPin(pin: { x: number; z: number } | null): void {
+    this.data.customPin = pin;
     this.saveNow();
   }
 }

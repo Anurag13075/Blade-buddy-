@@ -43,6 +43,7 @@ export class InputManager {
       onOpenWardrobe: () => void;
       onOpenForge: () => void;
       onOpenLucky: () => void;
+      onOpenMap: () => void;
       onEatFood: () => void;
       onPickPerk: (index: number) => void;
       onRerollPerk: () => void;
@@ -98,6 +99,8 @@ export class InputManager {
       } else if (e.code === 'KeyH') {
         callbacks.onEatFood();
       } else if (e.code === 'KeyM') {
+        callbacks.onOpenMap();
+      } else if (e.code === 'KeyN') {
         callbacks.onMuteToggle();
       } else if (e.code === 'Digit1' || e.code === 'Numpad1') {
         callbacks.onPickPerk(0);

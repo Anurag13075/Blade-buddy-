@@ -22,6 +22,7 @@ import { inputManager } from '../systems/input';
 import { qualityScaler } from '../systems/quality';
 import { saveSystem } from '../systems/save';
 import { ICONS } from './icons';
+import { MapFilter, renderWorldMapModalContent } from './WorldMapModal';
 
 export interface HudActions {
   onPauseToggle: () => void;
@@ -41,9 +42,11 @@ export interface HudActions {
   onSpireEnter: () => void;
   onAppearanceChanged: () => void;
   onZoneSwitch: (zoneId: ZoneId) => void;
+  onFastTravel: (wpId: string) => boolean;
+  onSetPin: (pin: { x: number; z: number } | null) => void;
 }
 
-type ActiveModal = 'none' | 'wardrobe' | 'forge' | 'daily' | 'perks' | 'zones' | 'bakery' | 'lucky' | 'settings';
+type ActiveModal = 'none' | 'wardrobe' | 'forge' | 'daily' | 'perks' | 'zones' | 'bakery' | 'lucky' | 'settings' | 'map';
 
 export class HudOverlay {
   private root: HTMLElement;
@@ -86,6 +89,8 @@ export class HudOverlay {
   private bossNumEl!: HTMLSpanElement;
 
   private zoneLabelEl!: HTMLSpanElement;
+  private dayBadgeEl!: HTMLSpanElement;
+  private compassBarEl!: HTMLDivElement;
   private compassArrowEl!: HTMLSpanElement;
   private compassLabelEl!: HTMLSpanElement;
   private minimapEl!: HTMLDivElement;
@@ -107,6 +112,7 @@ export class HudOverlay {
   private dashTimerEl!: HTMLSpanElement;
 
   private activeModal: ActiveModal = 'none';
+  private mapFilter: MapFilter = 'all';
   private wardrobeTab: 'characters' | 'sidekicks' = 'characters';
   private forgeTab: 'weapons' | 'upgrades' | 'enchants' = 'weapons';
   private rewardsTab: 'zones' | 'leaderboard' = 'zones';
@@ -174,9 +180,9 @@ export class HudOverlay {
 
         <button type="button" class="bb-pill bb-obj-pill" data-open="zones" style="color:#fff;">
           <span class="bb-obj-badge">!</span>
-          <div style="display:flex;flex-direction:column;align-items:flex-start;line-height:1.15;">
-            <span data-el="obj-text">Wave 1/2 • 0/8</span>
-            <span class="bb-bounty-line" style="font-size:11px;color:#FFD23F;" data-el="bounty-text">Defeat 12 Monsters 0/12</span>
+          <div class="bb-obj-copy">
+            <span class="bb-obj-main" data-el="obj-text">Wave 1/2 • 0/8</span>
+            <span class="bb-bounty-line" data-el="bounty-text">Defeat 12 Monsters 0/12</span>
           </div>
         </button>
 
@@ -215,7 +221,14 @@ export class HudOverlay {
             <span>SPIN</span>
             <span class="bb-notif-dot bb-hidden" data-el="lucky-dot"></span>
           </button>
+          <div class="bb-nav-divider"></div>
+          <button type="button" class="bb-nav-btn" data-open="map" title="World Map [M]">
+            ${ICONS.map}
+            <span>MAP</span>
+          </button>
         </div>
+
+        <div class="bb-pill bb-compass-bar" data-el="compass-bar"></div>
 
         <div class="bb-pill bb-toast bb-hidden" data-el="toast">
           <div class="bb-title-font" style="font-size:18px;color:#3FE6FF;" data-el="toast-title">CASTLE UNLOCKED!</div>
@@ -236,13 +249,15 @@ export class HudOverlay {
         </div>
       </div>
 
-      <!-- Top-Right: Zone, Pause, Settings, Compass & Live Minimap -->
+      <!-- Top-Right: Zone, Day/Night, Map, Pause, Settings, Compass & Live Minimap -->
       <div class="bb-top-right bb-interactive">
         <div class="bb-top-right-row">
           <button type="button" class="bb-pill bb-zone-btn" data-open="zones">
             ${ICONS.pin}
-            <span data-el="zone-label">World 1-1</span>
+            <span data-el="zone-label">Meadow</span>
+            <span class="bb-day-tag" data-el="day-badge">DAY</span>
           </button>
+          <button type="button" class="bb-sq-btn" data-open="map" title="World Map (M)">${ICONS.map}</button>
           <button type="button" class="bb-sq-btn" data-el="pause-btn" title="Pause">${ICONS.pause}</button>
           <button type="button" class="bb-sq-btn" data-open="settings" title="Settings">${ICONS.cog}</button>
         </div>
@@ -251,7 +266,7 @@ export class HudOverlay {
             <span class="bb-compass-arrow" data-el="compass-arrow">${ICONS.compass}</span>
             <span data-el="compass-label">CASTLE</span>
           </div>
-          <div class="bb-minimap" data-el="minimap"></div>
+          <button type="button" class="bb-minimap" data-el="minimap" data-open="map" title="Open World Map (M)"></button>
         </div>
       </div>
 
@@ -372,6 +387,8 @@ export class HudOverlay {
     this.bossFillEl = q('boss-fill');
     this.bossNumEl = q('boss-num');
     this.zoneLabelEl = q('zone-label');
+    this.dayBadgeEl = q('day-badge');
+    this.compassBarEl = q('compass-bar');
     this.compassArrowEl = q('compass-arrow');
     this.compassLabelEl = q('compass-label');
     this.minimapEl = q('minimap');
@@ -445,6 +462,14 @@ export class HudOverlay {
       this.actions.onPauseToggle();
     }
     this.renderModal();
+  }
+
+  public toggleMapModal(): void {
+    if (this.activeModal === 'map') {
+      this.closeModal();
+    } else {
+      this.openModal('map');
+    }
   }
 
   public closeModal(): void {
@@ -540,8 +565,26 @@ export class HudOverlay {
         : snap.area === 'castle'
         ? 'Castle'
         : isNarrow
-        ? snap.zone.worldCode.replace('World ', '')
-        : snap.zone.worldCode;
+        ? snap.biomeName.split(' ')[0]!
+        : snap.biomeName;
+    this.dayBadgeEl.textContent = snap.dayPeriod;
+    this.dayBadgeEl.classList.toggle('night', snap.isNight);
+
+    if (snap.area === 'exterior' && snap.compassPois.length > 0 && !isNarrow) {
+      this.compassBarEl.classList.remove('bb-hidden');
+      this.compassBarEl.innerHTML = snap.compassPois
+        .map(
+          (p) => `
+          <span class="bb-compass-poi">
+            <span class="bb-compass-poi-dot" style="background:${p.color};"></span>
+            <span>${p.name}</span>
+            <span class="bb-compass-poi-dist">${p.distM}m</span>
+          </span>`
+        )
+        .join('<span class="bb-compass-sep">•</span>');
+    } else {
+      this.compassBarEl.classList.add('bb-hidden');
+    }
 
     this.compassArrowEl.style.transform = `rotate(${snap.compassAngleDeg.toFixed(1)}deg)`;
     this.compassLabelEl.textContent = snap.compassLabel;
@@ -554,20 +597,30 @@ export class HudOverlay {
       this.outpostWrapEl.classList.add('bb-hidden');
     }
 
-    // Update Lightweight Live Radar Minimap
-    const mapToPct = (v: number) => Math.max(6, Math.min(94, 50 + (v / snap.minimapHalf) * 46));
+    // Update Hero-Centered Radar Minimap with Range Rings
+    const isExt = snap.area === 'exterior';
+    const refX = isExt ? snap.minimapHeroX : 0;
+    const refZ = isExt ? snap.minimapHeroZ : 0;
+    const toPctX = (wx: number) => Math.max(6, Math.min(94, 50 + ((wx - refX) / snap.minimapHalf) * 46));
+    const toPctZ = (wz: number) => Math.max(6, Math.min(94, 50 + ((wz - refZ) / snap.minimapHalf) * 46));
+    const ringsHtml = '<div class="bb-minimap-ring ring-inner"></div><div class="bb-minimap-ring ring-outer"></div>';
+    const riverLeft = toPctX(28);
     const riverHtml =
-      snap.area === 'exterior'
-        ? `<div class="bb-minimap-river" style="left:${mapToPct(28).toFixed(1)}%;"></div>`
+      isExt && riverLeft > 8 && riverLeft < 92
+        ? `<div class="bb-minimap-river" style="left:${riverLeft.toFixed(1)}%;"></div>`
         : '';
     const dotsHtml = snap.minimapDots
+      .filter((d) => {
+        if (!isExt) return true;
+        return Math.abs(d.x - refX) <= snap.minimapHalf && Math.abs(d.z - refZ) <= snap.minimapHalf;
+      })
       .map(
         (d) =>
-          `<div class="bb-minimap-dot" style="left:${mapToPct(d.x).toFixed(1)}%;top:${mapToPct(d.z).toFixed(1)}%;width:${d.size}px;height:${d.size}px;background:${d.color};"></div>`
+          `<div class="bb-minimap-dot" style="left:${toPctX(d.x).toFixed(1)}%;top:${toPctZ(d.z).toFixed(1)}%;width:${d.size}px;height:${d.size}px;background:${d.color};"></div>`
       )
       .join('');
-    const heroHtml = `<div class="bb-minimap-player" style="left:${mapToPct(snap.minimapHeroX).toFixed(1)}%;top:${mapToPct(snap.minimapHeroZ).toFixed(1)}%;"></div>`;
-    this.minimapEl.innerHTML = `${riverHtml}${dotsHtml}${heroHtml}`;
+    const heroHtml = `<div class="bb-minimap-player" style="left:${toPctX(snap.minimapHeroX).toFixed(1)}%;top:${toPctZ(snap.minimapHeroZ).toFixed(1)}%;"></div>`;
+    this.minimapEl.innerHTML = `${ringsHtml}${riverHtml}${dotsHtml}${heroHtml}`;
 
     if (snap.comboCount >= 2 || snap.feverRemaining > 0) {
       this.comboPillEl.classList.remove('bb-hidden');
@@ -734,7 +787,40 @@ export class HudOverlay {
     else if (this.activeModal === 'zones') this.renderZonesModal(snap);
     else if (this.activeModal === 'bakery') this.renderBakeryModal();
     else if (this.activeModal === 'lucky') this.renderLuckyWheelModal();
+    else if (this.activeModal === 'map') this.renderWorldMapModal(snap);
     else this.renderSettingsModal(snap);
+  }
+
+  private renderWorldMapModal(snap: HudSnapshot): void {
+    const panel = document.createElement('div');
+    panel.className = 'bb-modal bb-map-modal';
+    this.modalEl.innerHTML = '';
+    this.modalEl.appendChild(panel);
+    renderWorldMapModalContent(panel, snap, this.mapFilter, {
+      onFilterChange: (next) => {
+        audioSystem.playUiClick();
+        this.mapFilter = next;
+        this.renderWorldMapModal(this.lastSnap ?? snap);
+      },
+      onFastTravel: (wpId) => {
+        if (this.actions.onFastTravel(wpId)) {
+          this.closeModal();
+        }
+      },
+      onSetPin: (pin) => {
+        audioSystem.playUiClick();
+        this.actions.onSetPin(pin);
+        window.setTimeout(() => {
+          if (this.activeModal === 'map' && this.lastSnap) {
+            this.renderWorldMapModal(this.lastSnap);
+          }
+        }, 10);
+      },
+      onClose: () => {
+        audioSystem.playUiClick();
+        this.closeModal();
+      },
+    });
   }
 
   private renderLuckyWheelModal(): void {
